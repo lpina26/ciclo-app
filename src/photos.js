@@ -42,6 +42,17 @@ export function deletePhoto(id) {
   return run('readwrite', (s) => s.delete(id));
 }
 
+/** Pasa las fotos de un ride a otro id (el ride en curso recibe su id definitivo al guardarse). */
+export async function movePhotos(fromId, toId) {
+  const rows = await listPhotos(fromId);
+  if (!rows.length) return 0;
+  await run('readwrite', (s) => { for (const r of rows) s.put({ ...r, rideId: toId }); });
+  return rows.length;
+}
+
+/** Clave de las fotos del ride en curso, que aún no tiene id. */
+export const liveRideKey = (startedAt) => `live-${startedAt}`;
+
 export async function deleteRidePhotos(rideId) {
   const rows = await listPhotos(rideId);
   for (const r of rows) await deletePhoto(r.id);

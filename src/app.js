@@ -5,7 +5,7 @@ import { splitsFor, detectClimbs } from './analysis.js';
 import { LEVELS } from './workshop.js';
 import { renderRideVideo, FORMATS } from './studio.js';
 import { buildTimeline } from './cinema.js';
-import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
+import { rideMetrics, suggestCompletion, buildExtra, suggestStart, buildExtraStart, extraTotals } from './complete.js';
 import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES, rpeFromScore, rpeLevel, RPE_TEXT, clampRpe } from './effort.js';
 import { AWARDS, awardById, earnedAwards, newAwards, nextAwards } from './awards.js';
 import { connectHrm, hasBluetooth } from './hrm.js';
@@ -18,7 +18,7 @@ import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
-import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
+import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
 import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
@@ -561,7 +561,8 @@ document.addEventListener('visibilitychange', () => {
   }
   if (recorder.state === 'recording') {
     keepAwake(true);
-    enterRest();
+    if (capturing) capturing = false; // vuelve de la cámara de Rodada: sin bloquear
+    else enterRest();
     lastMoveAt = performance.now(); // la pausa automática espera al primer punto nuevo
     if (hidden && performance.now() - hidden.at > 20000) hidden.back = performance.now();
     else hidden = null;
@@ -731,6 +732,8 @@ function closeFinish() {
 }
 
 function discardRide() {
+  if (startedAt) deleteRidePhotos(liveRideKey(startedAt)).catch(() => {});
+  mapView.setPhotos([]);
   stopFallDetection();
   liveSegs = null;
   recorder.stop();
@@ -786,10 +789,12 @@ function stopRide() {
     ...(finishRpe?.touched ? { rpe: finishRpe.value, rpeBy: 'rider' } : {}),
   };
   finishRpe = null;
+  const liveKey = liveRideKey(startedAt);
   startedAt = 0;
   els.coach.hidden = true;
   if (saveRide(ride)) {
     clearDraft();
+    movePhotos(liveKey, ride.id).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
     const recs = celebrateRecords(ride);
     if (!recs.length) toast('Ride guardado');
     renderRides();
@@ -831,6 +836,7 @@ function recoverDraft({ auto = false } = {}) {
   const d = pendingDraft;
   pendingDraft = null;
   if (!d) return;
+  setTimeout(refreshLivePhotos, 0);
   startedAt = d.startedAt;
   activeMs = d.activeMs || 0;
   recorder.restore(d.points);
@@ -871,7 +877,9 @@ function archiveDraft(d) {
     goal: d.goal || { type: 'none' },
     interrupted: true,
   };
-  return saveRide(ride) ? ride : null;
+  if (!saveRide(ride)) return null;
+  movePhotos(liveRideKey(d.startedAt), ride.id).catch(() => {});
+  return ride;
 }
 
 // Guarda el borrador tal cual (hasta donde llegó el GPS) y abre el formulario para completar el resto.
@@ -892,7 +900,7 @@ function saveDraftAndComplete() {
   clearDraft();
   renderRides();
   openRide(ride.id);
-  openComplete();
+  openComplete('end');
 }
 
 // ---------- Completar recorrido (batería agotada): el rider indica cómo terminó ----------
@@ -901,65 +909,123 @@ let pickHandler = null;
 
 const hhmm = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
 
-function openComplete() {
+// Dos tramos posibles: el inicio que no se grabó (la app partió tarde o se cayó al comienzo)
+// y el final (batería agotada). Cada uno se guarda aparte: ride.extraStart y ride.extra.
+const PART_TEXT = {
+  start: {
+    title: '¿Cómo empezó tu ride?',
+    pick: 'Marcar en el mapa desde dónde saliste',
+    picked: 'Salida marcada',
+    time: 'Hora de salida',
+    bar: 'Toca el mapa desde donde saliste',
+  },
+  end: {
+    title: '¿Cómo terminó tu ride?',
+    pick: 'Marcar en el mapa dónde terminaste',
+    picked: 'Fin marcado',
+    time: 'Hora de llegada',
+    bar: 'Toca el mapa donde terminaste tu ride',
+  },
+};
+
+// Líneas punteadas de los tramos agregados (y del que se está editando).
+function showExtras(ride, draft = null) {
+  const list = [];
+  const xs = draft?.part === 'start' ? (draft.place ? { start: draft.place } : null) : ride.extraStart;
+  const xe = draft?.part === 'end' ? (draft.place ? { end: draft.place } : null) : ride.extra;
+  const first = ride.points[0];
+  const last = ride.points[ride.points.length - 1];
+  if (xs?.start) list.push({ from: xs.start, to: first, dot: xs.start });
+  if (xe?.end) list.push({ from: last, to: xe.end, dot: xe.end });
+  mapView.setExtras(list);
+  return list;
+}
+
+function openComplete(part) {
   const ride = getRide(openId);
   if (!ride || ride.points.length < 2) return;
+  const p = part || (ride.extraStart && !ride.extra ? 'start' : 'end');
+  completeState = { rideId: ride.id, part: p, place: p === 'start' ? ride.extraStart?.start || null : ride.extra?.end || null };
+  fillComplete(ride);
+  $('#complete').hidden = false;
+}
+
+function fillComplete(ride) {
+  const part = completeState.part;
+  const t = PART_TEXT[part];
+  for (const b of document.querySelectorAll('#complete-part button')) b.setAttribute('aria-checked', String(b.dataset.part === part));
+  $('#complete-title').textContent = t.title;
+  $('#complete-time-label').textContent = t.time;
+  const first = ride.points[0];
   const last = ride.points[ride.points.length - 1];
   const base = computeMetrics(ride.points, { weightKg });
-  completeState = { rideId: ride.id, end: ride.extra?.end || null };
-  $('#complete-lead').textContent = `Tu GPS registró hasta las ${hhmm(last.t)}, en el km ${fmtKm(base.distanceM)}. Indica cómo siguió y sumamos ese tramo a tu entrenamiento del día.`;
-  const x = ride.extra;
+  $('#complete-lead').textContent = part === 'start'
+    ? `Tu GPS empezó a grabar a las ${hhmm(first.t)}. Indica desde dónde y a qué hora saliste, y sumamos el tramo que no se grabó.`
+    : `Tu GPS registró hasta las ${hhmm(last.t)}, en el km ${fmtKm(base.distanceM)}. Indica cómo siguió y sumamos ese tramo a tu entrenamiento del día.`;
+  const x = part === 'start' ? ride.extraStart : ride.extra;
   $('#complete-km').value = x ? (x.distanceM / 1000).toFixed(1) : '';
-  $('#complete-end').value = x ? hhmm(x.endedAt) : '';
+  $('#complete-end').value = x ? hhmm(part === 'start' ? x.startedAt : x.endedAt) : '';
   $('#complete-pause').value = x ? Math.round((x.pauseMs || 0) / 60000) : 0;
   $('#complete-climb').value = x?.climbM ? Math.round(x.climbM) : '';
   $('#complete-remove').hidden = !x;
   $('#complete-err').hidden = true;
   updatePickLabel(ride);
   updateCompletePreview();
-  $('#complete').hidden = false;
+  showExtras(ride, completeState);
 }
 
 function closeComplete() {
   $('#complete').hidden = true;
   completeState = null;
   const ride = getRide(openId);
-  if (ride) mapView.setExtra(ride.extra?.end ? ride.extra.from : null, ride.extra?.end || null);
+  if (ride) showExtras(ride);
+}
+
+function suggestFor(ride) {
+  const { part, place } = completeState;
+  return part === 'start' ? suggestStart(ride.points, place, { weightKg }) : suggestCompletion(ride.points, place, { weightKg });
 }
 
 function updatePickLabel(ride) {
-  const end = completeState?.end;
+  const { part, place } = completeState || {};
   const b = $('#complete-pick');
-  b.classList.toggle('set', !!end);
-  if (!end) {
-    $('#complete-pick-label').textContent = 'Marcar en el mapa dónde terminaste';
+  b.classList.toggle('set', !!place);
+  const t = PART_TEXT[part || 'end'];
+  if (!place) {
+    $('#complete-pick-label').textContent = t.pick;
     return;
   }
-  const s = suggestCompletion(ride.points, end, { weightKg });
-  $('#complete-pick-label').textContent = `Fin marcado · ${fmtKm(s.straightM)} km en línea recta (tocar para cambiar)`;
+  $('#complete-pick-label').textContent = `${t.picked} · ${fmtKm(suggestFor(ride).straightM)} km en línea recta (tocar para cambiar)`;
 }
 
-// Hora de llegada (hh:mm) → instante, el mismo día del corte; si cruza la medianoche, el día siguiente.
-function endFromInput(lastT) {
+// Hora (hh:mm) → instante, el mismo día del corte. Llegada que cruza la medianoche: día siguiente;
+// salida antes de la medianoche: día anterior.
+function timeFromInput(refT, part) {
   const v = $('#complete-end').value;
   if (!/^\d{2}:\d{2}$/.test(v)) return null;
   const [h, mi] = v.split(':').map(Number);
-  const d = new Date(lastT);
+  const d = new Date(refT);
   d.setHours(h, mi, 0, 0);
   let t = d.getTime();
-  if (t < lastT - 3 * 3600000) t += 24 * 3600000;
+  if (part === 'end' && t < refT - 3 * 3600000) t += 24 * 3600000;
+  if (part === 'start' && t > refT + 3 * 3600000) t -= 24 * 3600000;
   return t;
 }
 
 function readCompleteInput(ride) {
-  const last = ride.points[ride.points.length - 1];
+  const { part, place } = completeState;
+  const ref = part === 'start' ? ride.points[0].t : ride.points[ride.points.length - 1].t;
+  const at = timeFromInput(ref, part);
   return {
     distanceKm: parseFloat(String($('#complete-km').value).replace(',', '.')),
-    endedAt: endFromInput(last.t),
+    ...(part === 'start' ? { startedAt: at, start: place } : { endedAt: at, end: place }),
     pauseMin: Number($('#complete-pause').value) || 0,
     climbM: Number($('#complete-climb').value) || 0,
-    end: completeState?.end || null,
   };
+}
+
+function buildPart(ride, input) {
+  return completeState.part === 'start' ? buildExtraStart(ride.points, input) : buildExtra(ride.points, input);
 }
 
 function updateCompletePreview() {
@@ -967,14 +1033,16 @@ function updateCompletePreview() {
   if (!ride || !completeState) return;
   const p = $('#complete-preview');
   const input = readCompleteInput(ride);
-  if (!(input.distanceKm > 0) || !input.endedAt) {
+  if (!(input.distanceKm > 0) || !(input.startedAt || input.endedAt)) {
     p.textContent = '';
     return;
   }
   try {
-    const extra = buildExtra(ride.points, input);
-    const m = rideMetrics({ ...ride, extra }, { weightKg });
-    p.textContent = `Se suman ${fmtKm(extra.distanceM)} km en ${clockText(extra.movingMs)} a ${fmtNum(m.extra.kmh)} km/h (≈ ${Math.round(m.extra.kcal)} kcal). Tu día queda en ${fmtKm(m.distanceM)} km y ${Math.round(m.kcal).toLocaleString('es-CL')} kcal.`;
+    const x = buildPart(ride, input);
+    const key = completeState.part === 'start' ? 'extraStart' : 'extra';
+    const m = rideMetrics({ ...ride, [key]: x }, { weightKg });
+    const kmh = (x.distanceM / 1000) / (x.movingMs / 3600000);
+    p.textContent = `Se suman ${fmtKm(x.distanceM)} km en ${clockText(x.movingMs)} a ${fmtNum(kmh)} km/h. Tu día queda en ${fmtKm(m.distanceM)} km y ${Math.round(m.kcal).toLocaleString('es-CL')} kcal.`;
     $('#complete-err').hidden = true;
   } catch (e) {
     p.textContent = '';
@@ -986,20 +1054,22 @@ function updateCompletePreview() {
 function startPick() {
   const ride = getRide(openId);
   if (!ride) return;
+  const part = completeState.part;
   $('#complete').hidden = true;
   document.body.classList.add('picking');
+  $('#pick-bar-text').textContent = PART_TEXT[part].bar;
   $('#pick-bar').hidden = false;
-  const last = ride.points[ride.points.length - 1];
-  mapView.map.easeTo({ center: [last.lon, last.lat], zoom: Math.min(mapView.map.getZoom(), 13), duration: 500 });
+  const anchor = part === 'start' ? ride.points[0] : ride.points[ride.points.length - 1];
+  mapView.map.easeTo({ center: [anchor.lon, anchor.lat], zoom: Math.min(mapView.map.getZoom(), 13), duration: 500 });
   pickHandler = (e) => {
-    const end = { lat: e.lngLat.lat, lon: e.lngLat.lng };
-    completeState.end = end;
+    completeState.place = { lat: e.lngLat.lat, lon: e.lngLat.lng };
     stopPick();
-    const s = suggestCompletion(ride.points, end, { weightKg });
+    const s = suggestFor(ride);
     if (!$('#complete-km').value && s.distanceM) $('#complete-km').value = (s.distanceM / 1000).toFixed(1);
-    if (!$('#complete-end').value && s.endedAt) $('#complete-end').value = hhmm(s.endedAt);
-    mapView.setExtra(last, end);
-    mapView.fitTrack([...ride.points, end]);
+    const at = part === 'start' ? s.startedAt : s.endedAt;
+    if (!$('#complete-end').value && at) $('#complete-end').value = hhmm(at);
+    showExtras(ride, completeState);
+    mapView.fitTrack([...ride.points, completeState.place]);
     updatePickLabel(ride);
     updateCompletePreview();
   };
@@ -1018,9 +1088,14 @@ function saveCompletion() {
   const ride = getRide(openId);
   if (!ride) return;
   try {
-    const extra = buildExtra(ride.points, readCompleteInput(ride));
-    ride.extra = extra;
-    ride.endedAt = extra.endedAt;
+    const x = buildPart(ride, readCompleteInput(ride));
+    if (completeState.part === 'start') {
+      ride.extraStart = x;
+      ride.startedAt = x.startedAt;
+    } else {
+      ride.extra = x;
+      ride.endedAt = x.endedAt;
+    }
     ride.metrics = rideMetrics(ride, { weightKg });
     if (!saveRide(ride)) throw new Error('No se pudo guardar: el almacenamiento está lleno.');
     $('#complete').hidden = true;
@@ -1036,9 +1111,16 @@ function saveCompletion() {
 
 function removeCompletion() {
   const ride = getRide(openId);
-  if (!ride?.extra) return;
-  delete ride.extra;
-  ride.endedAt = ride.points[ride.points.length - 1].t;
+  if (!ride || !completeState) return;
+  if (completeState.part === 'start') {
+    if (!ride.extraStart) return;
+    delete ride.extraStart;
+    ride.startedAt = ride.points[0].t;
+  } else {
+    if (!ride.extra) return;
+    delete ride.extra;
+    ride.endedAt = ride.points[ride.points.length - 1].t;
+  }
   ride.metrics = rideMetrics(ride, { weightKg });
   saveRide(ride);
   $('#complete').hidden = true;
@@ -1048,7 +1130,17 @@ function removeCompletion() {
   toast('Tramo agregado quitado');
 }
 
-$('#detail-complete').addEventListener('click', openComplete);
+for (const b of document.querySelectorAll('#complete-part button')) {
+  b.addEventListener('click', () => {
+    const ride = getRide(openId);
+    if (!ride || !completeState || completeState.part === b.dataset.part) return;
+    completeState.part = b.dataset.part;
+    completeState.place = b.dataset.part === 'start' ? ride.extraStart?.start || null : ride.extra?.end || null;
+    fillComplete(ride);
+  });
+}
+
+$('#detail-complete').addEventListener('click', () => openComplete());
 $('#complete-close').addEventListener('click', closeComplete);
 $('#complete-pick').addEventListener('click', startPick);
 $('#pick-cancel').addEventListener('click', stopPick);
@@ -1507,7 +1599,7 @@ hrmBtn.addEventListener('click', async () => {
 // ---------- Escala de esfuerzo 1–10: la estima la app y el rider la puede ajustar ----------
 const autoRpeMemo = new Map();
 function autoRpe(r) {
-  const x = r.extra;
+  const x = extraTotals(r);
   const key = `${r.id}:${r.points.length}:${hrMax || 0}:${x?.movingMs || 0}`;
   if (!autoRpeMemo.has(key)) {
     const extra = x?.movingMs > 0 ? { movingMs: x.movingMs, kmh: x.distanceM / 1000 / (x.movingMs / 3600000) } : null;
@@ -1523,7 +1615,7 @@ const hasHr = (points) => {
   return n >= Math.max(10, points.length * 0.3);
 };
 const needsRpe = (r) => r.rpe == null && !hasHr(r.points);
-const rideLoad = (r) => sessionLoad((r.metrics?.movingMs || 0) + (r.extra?.movingMs || 0), rideRpe(r));
+const rideLoad = (r) => sessionLoad((r.metrics?.movingMs || 0) + (extraTotals(r)?.movingMs || 0), rideRpe(r));
 
 const rpeMeter = (n) => `<i class="rpe-meter" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<b class="${i < n ? 'on' : ''}"></b>`).join('')}</i>`;
 
@@ -2726,6 +2818,113 @@ function climbsHtml(points) {
     </div>`).join('');
 }
 
+// ---------- Fotos durante el ride y visor ----------
+// La cámara se abre desde Rodada: la foto queda en el punto del recorrido donde la tomaste,
+// sin salir de la app. Al guardar el ride, las fotos pasan a ese ride (y a su video).
+let capturing = false;   // la cámara está abierta: al volver no se bloquea la pantalla
+let liveUrls = [];
+
+function kmAt(points, idx) {
+  return idx != null && idx > 0 ? computeMetrics(points.slice(0, idx + 1), { weightKg }).distanceM : 0;
+}
+
+async function refreshLivePhotos() {
+  liveUrls.forEach((u) => URL.revokeObjectURL(u));
+  liveUrls = [];
+  if (!startedAt) {
+    mapView.setPhotos([]);
+    return;
+  }
+  const pts = recorder.points;
+  const rows = (await listPhotos(liveRideKey(startedAt))).filter((r) => r.idx != null && pts[r.idx]);
+  const items = rows.map((r) => {
+    const url = URL.createObjectURL(r.blob);
+    liveUrls.push(url);
+    return { id: r.id, url, lat: pts[r.idx].lat, lon: pts[r.idx].lon, cap: photoCaption(pts, r) };
+  });
+  mapView.setPhotos(items.map((it, i) => ({ ...it, onClick: () => openViewer(items, i, { onDelete: refreshLivePhotos }) })));
+}
+
+function photoCaption(points, r) {
+  const hora = new Date(r.t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  return r.idx != null ? `Km ${fmtKm(kmAt(points, r.idx))} · ${hora}` : `Sin ubicar · ${hora}`;
+}
+
+$('#btn-photo').addEventListener('click', () => { capturing = true; });
+$('#live-photo-input').addEventListener('change', async (e) => {
+  capturing = false;
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length || !startedAt) return;
+  const pts = recorder.points;
+  if (!pts.length) {
+    toast('Espera la señal del GPS para ubicar la foto en el recorrido');
+    return;
+  }
+  const res = await addPhotos({ id: liveRideKey(startedAt), startedAt, endedAt: Date.now() }, pts, files);
+  if (!res[0]?.ok) {
+    toast(`No se pudo guardar la foto: ${res[0]?.reason || 'formato no compatible'}`, 4500);
+    return;
+  }
+  toast(`Foto guardada en el km ${fmtKm(computeMetrics(pts, { weightKg }).distanceM)}`);
+  refreshLivePhotos();
+});
+
+// Visor a pantalla completa: deslizar o flechas para cambiar, Escape para cerrar.
+const viewer = { items: [], i: 0, onDelete: null };
+function openViewer(items, i, { onDelete } = {}) {
+  if (!items.length) return;
+  viewer.items = items;
+  viewer.i = i;
+  viewer.onDelete = onDelete;
+  showViewerPhoto();
+  $('#viewer').hidden = false;
+  $('#viewer-close').focus();
+}
+function showViewerPhoto() {
+  const it = viewer.items[viewer.i];
+  $('#viewer-img').src = it.url;
+  $('#viewer-cap').textContent = `${it.cap}${viewer.items.length > 1 ? ` · ${viewer.i + 1} de ${viewer.items.length}` : ''}`;
+  $('#viewer-prev').hidden = viewer.i === 0;
+  $('#viewer-next').hidden = viewer.i >= viewer.items.length - 1;
+}
+function stepViewer(d) {
+  const j = viewer.i + d;
+  if (j < 0 || j >= viewer.items.length) return;
+  viewer.i = j;
+  showViewerPhoto();
+}
+function closeViewer() {
+  $('#viewer').hidden = true;
+  $('#viewer-img').removeAttribute('src');
+}
+$('#viewer-close').addEventListener('click', closeViewer);
+$('#viewer-prev').addEventListener('click', () => stepViewer(-1));
+$('#viewer-next').addEventListener('click', () => stepViewer(1));
+$('#viewer-del').addEventListener('click', async () => {
+  const it = viewer.items[viewer.i];
+  if (!it || !confirm('¿Quitar esta foto del ride?')) return;
+  await deletePhoto(it.id);
+  closeViewer();
+  viewer.onDelete?.();
+});
+$('#viewer').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'ArrowLeft') stepViewer(-1);
+  else if (e.key === 'ArrowRight') stepViewer(1);
+});
+{
+  let x0 = null;
+  const v = $('#viewer');
+  v.addEventListener('pointerdown', (e) => { x0 = e.clientX; });
+  v.addEventListener('pointerup', (e) => {
+    if (x0 == null) return;
+    const dx = e.clientX - x0;
+    x0 = null;
+    if (Math.abs(dx) > 50) stepViewer(dx < 0 ? 1 : -1);
+  });
+}
+
 // --- fotos del ride ---------------------------------------------------------
 let photoUrls = [];
 const SOURCE_LABEL = { gps: 'En ruta', hora: 'Por hora' };
@@ -2736,16 +2935,24 @@ async function renderPhotos(rideId) {
   const rows = await listPhotos(rideId);
   if (rideId !== openId) return;
   els.detailPhotos.innerHTML = '';
+  const ride = getRide(rideId);
+  const items = [];
+  const placed = [];
   if (!rows.length) {
+    mapView.setPhotos([]);
     els.detailPhotos.innerHTML = '<p class="note" style="grid-column:1/-1">Agrega fotos del recorrido. Si tienen ubicación u hora, aparecen en el punto donde las tomaste.</p>';
     return;
   }
   for (const r of rows) {
     const url = URL.createObjectURL(r.blob);
     photoUrls.push(url);
+    const item = { id: r.id, url, cap: photoCaption(ride.points, r) };
+    const at = items.push(item) - 1;
+    if (r.idx != null && ride.points[r.idx]) placed.push({ ...item, lat: ride.points[r.idx].lat, lon: ride.points[r.idx].lon, at });
     const fig = document.createElement('figure');
     fig.className = 'ph';
     fig.innerHTML = `<img alt="Foto del ride" src="${url}"><span>${SOURCE_LABEL[r.source] ?? 'Sin ubicar'}</span><button type="button" aria-label="Quitar foto"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    fig.querySelector('img').addEventListener('click', () => openViewer(items, at, { onDelete: () => renderPhotos(rideId) }));
     fig.querySelector('button').addEventListener('click', async () => {
       if (!confirm('¿Quitar esta foto del ride?')) return;
       await deletePhoto(r.id);
@@ -2753,6 +2960,7 @@ async function renderPhotos(rideId) {
     });
     els.detailPhotos.appendChild(fig);
   }
+  mapView.setPhotos(placed.map((p) => ({ ...p, onClick: () => openViewer(items, p.at, { onDelete: () => renderPhotos(rideId) }) })));
   if (rows.some((r) => r.source == null)) {
     const note = document.createElement('p');
     note.className = 'note';
@@ -3050,14 +3258,15 @@ function openRide(id) {
   renderPhotos(ride.id);
   mapView.setTrack(ride.points);
   mapView.setEnds(ride.points);
-  mapView.setExtra(ride.extra?.end ? ride.extra.from : null, ride.extra?.end || null);
-  mapView.fitTrack(ride.extra?.end ? [...ride.points, ride.extra.end] : ride.points);
+  const extras = showExtras(ride);
+  mapView.fitTrack([...ride.points, ...extras.map((x) => x.dot)]);
 }
 
 function closeDetail() {
   openId = null;
   els.detail.hidden = true;
-  mapView.setExtra(null, null);
+  mapView.setPhotos([]);
+  mapView.setExtras([]);
 }
 
 // Descarga un archivo desde el navegador.

@@ -117,11 +117,13 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
     if (pendingExtra) applyExtra(pendingExtra);
   });
 
-  // Tramo agregado por el rider: línea punteada desde donde se cortó el GPS hasta donde terminó.
-  function applyExtra({ from, to }) {
+  // Tramos agregados por el rider (inicio y/o final): línea punteada y un punto donde salió o terminó.
+  function applyExtra(list) {
     const feats = [];
-    if (from && to) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[from.lon, from.lat], [to.lon, to.lat]] } });
-    if (to) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [to.lon, to.lat] } });
+    for (const { from, to, dot } of list) {
+      if (from && to) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[from.lon, from.lat], [to.lon, to.lat]] } });
+      if (dot) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [dot.lon, dot.lat] } });
+    }
     map.getSource('extra')?.setData({ type: 'FeatureCollection', features: feats });
   }
 
@@ -160,8 +162,22 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
     map.getSource('ends')?.setData({ type: 'FeatureCollection', features: feats });
   }
 
+  let photoMarkers = [];
   return {
     map,
+    // Fotos sobre el mapa: [{ lat, lon, url, onClick }]. Lista vacía las quita.
+    setPhotos(list) {
+      for (const mk of photoMarkers) mk.remove();
+      photoMarkers = list.map((ph, i) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'map-ph';
+        el.setAttribute('aria-label', `Ver foto ${i + 1}`);
+        el.innerHTML = `<img alt="" src="${ph.url}">`;
+        el.addEventListener('click', (e) => { e.stopPropagation(); ph.onClick?.(); });
+        return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([ph.lon, ph.lat]).addTo(map);
+      });
+    },
     setTrack(points) {
       pendingTrack = points;
       if (ready) applyTrack(points);
@@ -172,7 +188,11 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       if (ready) applyHere(point);
     },
     setExtra(from, to) {
-      pendingExtra = { from, to };
+      pendingExtra = from && to ? [{ from, to, dot: to }] : [];
+      if (ready) applyExtra(pendingExtra);
+    },
+    setExtras(list) {
+      pendingExtra = list;
       if (ready) applyExtra(pendingExtra);
     },
     setEnds(points) {

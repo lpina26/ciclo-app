@@ -76,6 +76,26 @@
     .locate svg { width: 22px; height: 22px; }
     .locate:hover { filter: brightness(1.15); }
     .locate:active { transform: scale(0.92); }
+    /* cámara: visible solo con un ride en curso, bajo el botón de ubicación */
+    .cam-btn { top: 206px; cursor: pointer; display: none; }
+    .cam-btn svg { width: 23px; height: 23px; }
+    body[data-state="recording"] .cam-btn, body[data-state="paused"] .cam-btn { display: grid; }
+    .map-ph { width: 44px; height: 44px; padding: 0; border-radius: 12px 12px 12px 3px; border: 2px solid var(--volt); background: #111; overflow: hidden; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); cursor: pointer; }
+    .map-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .viewer { position: fixed; inset: 0; z-index: 70; background: #000; display: grid; place-items: center; touch-action: pan-y; }
+    .viewer[hidden] { display: none; }
+    .viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .viewer-top { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: calc(var(--safe-t) + 12px) 14px 30px; background: linear-gradient(rgba(0, 0, 0, 0.7), transparent); font-size: 13px; font-weight: 600; color: #eee; }
+    .viewer-x { width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 16px; }
+    .viewer-nav { position: absolute; top: 50%; width: 46px; height: 46px; margin-top: -23px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 28px; line-height: 1; }
+    .viewer-nav.prev { left: 10px; }
+    .viewer-nav.next { right: 10px; }
+    .viewer-nav[hidden] { display: none; }
+    .viewer-del { position: absolute; bottom: calc(var(--safe-b) + 18px); left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); color: #ffb4a3; font-size: 13px; font-weight: 650; }
+    .ph img { cursor: zoom-in; }
+    .part-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 4px 0 12px; padding: 4px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+    .part-toggle button { height: 38px; border-radius: 10px; font-size: 13.5px; font-weight: 650; color: var(--ink-3); }
+    .part-toggle button[aria-checked="true"] { background: var(--volt); color: #0a0d06; }
 
     /* barra superior */
     .topbar {
@@ -845,6 +865,10 @@
   <div class="veil top" aria-hidden="true"></div>
   <div class="veil bottom" aria-hidden="true"></div>
 
+  <label class="locate glass cam-btn" id="btn-photo" aria-label="Tomar una foto del ride">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>
+    <input type="file" id="live-photo-input" accept="image/*" capture="environment" hidden>
+  </label>
   <button class="locate glass" id="btn-locate" type="button" aria-label="Centrar en mi ubicación">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
   </button>
@@ -1092,6 +1116,10 @@
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
+      <div class="part-toggle" id="complete-part" role="radiogroup" aria-label="Qué tramo faltó">
+        <button type="button" role="radio" data-part="start" aria-checked="false">Faltó el inicio</button>
+        <button type="button" role="radio" data-part="end" aria-checked="true">Faltó el final</button>
+      </div>
       <p class="complete-lead" id="complete-lead"></p>
       <button class="btn complete-pick" id="complete-pick" type="button">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
@@ -1099,7 +1127,7 @@
       </button>
       <div class="complete-grid">
         <label>Km que faltaron<input id="complete-km" type="number" min="0.1" max="300" step="0.1" inputmode="decimal"></label>
-        <label>Hora de llegada<input id="complete-end" type="time"></label>
+        <label><span id="complete-time-label">Hora de llegada</span><input id="complete-end" type="time"></label>
         <label>Pausas en ese tramo<span class="unit"><input id="complete-pause" type="number" min="0" max="600" step="1" inputmode="numeric" value="0"> min</span></label>
         <label>Subida extra<span class="unit"><input id="complete-climb" type="number" min="0" max="5000" step="10" inputmode="numeric" placeholder="0"> m</span></label>
       </div>
@@ -1113,7 +1141,7 @@
   </section>
 
   <div class="pick-bar" id="pick-bar" hidden role="status">
-    <span>Toca el mapa donde terminaste tu ride</span>
+    <span id="pick-bar-text">Toca el mapa donde terminaste tu ride</span>
     <button class="btn" id="pick-cancel" type="button">Cancelar</button>
   </div>
 
@@ -1243,6 +1271,13 @@
     <div class="sp-bar" id="sp-bar" hidden><i id="sp-fill"></i><span id="sp-goal"></span></div>
     <p class="sp-text" id="sp-text"></p>
     <div class="sp-timer"><i id="sp-timer"></i></div>
+  </div>
+  <div class="viewer" id="viewer" hidden role="dialog" aria-modal="true" aria-label="Foto del ride">
+    <img id="viewer-img" alt="Foto del ride">
+    <div class="viewer-top"><span id="viewer-cap"></span><button class="viewer-x" id="viewer-close" type="button" aria-label="Cerrar foto">✕</button></div>
+    <button class="viewer-nav prev" id="viewer-prev" type="button" aria-label="Foto anterior">‹</button>
+    <button class="viewer-nav next" id="viewer-next" type="button" aria-label="Foto siguiente">›</button>
+    <button class="viewer-del" id="viewer-del" type="button">Quitar foto</button>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 
