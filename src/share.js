@@ -71,21 +71,8 @@ export function shareFileName(name) {
   return `${(name || 'ride').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'ride'}.png`;
 }
 
-// Dibuja la tarjeta en un canvas y devuelve un PNG.
-export async function shareCardBlob(ride, m, { weightKg }) {
-  await Promise.all([
-    document.fonts.load('700 80px "Barlow Condensed"'),
-    document.fonts.load('800 72px "Barlow Condensed"'),
-    document.fonts.load('600 28px Inter'),
-    document.fonts.load('500 26px Inter'),
-  ]);
-  const W = 1080;
-  const H = 1350;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-
+// Fondo, brillo, marca y fecha: común a todas las tarjetas.
+function drawBase(ctx, W, H, at) {
   // fondo y brillo
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#11151b');
@@ -139,12 +126,38 @@ export async function shareCardBlob(ride, m, { weightKg }) {
   ctx.letterSpacing = '6px';
   ctx.fillText('RODADA', 160, 118);
   ctx.letterSpacing = '0px';
-  const day = new Date(ride.startedAt).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const day = new Date(at).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
   ctx.fillStyle = '#a7afa9';
   ctx.font = '500 34px Inter, system-ui, Arial, sans-serif';
   ctx.textAlign = 'right';
   ctx.fillText(day, W - 72, 118);
   ctx.textAlign = 'left';
+}
+
+const FONTS = () => Promise.all([
+  document.fonts.load('700 80px "Barlow Condensed"'),
+  document.fonts.load('800 72px "Barlow Condensed"'),
+  document.fonts.load('600 28px Inter'),
+  document.fonts.load('500 26px Inter'),
+]).catch(() => {});
+
+// Dibuja la tarjeta en un canvas y devuelve un PNG. format: 'post' (4:5, publicaciones) o 'story' (9:16, historias).
+export async function shareCardBlob(ride, m, { weightKg, format = 'post' }) {
+  await Promise.all([
+    document.fonts.load('700 80px "Barlow Condensed"'),
+    document.fonts.load('800 72px "Barlow Condensed"'),
+    document.fonts.load('600 28px Inter'),
+    document.fonts.load('500 26px Inter'),
+  ]);
+  const W = 1080;
+  const story = format === 'story';
+  const H = story ? 1920 : 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawBase(ctx, W, H, ride.startedAt);
 
   // título
   ctx.fillStyle = '#f4f6f2';
@@ -152,7 +165,7 @@ export async function shareCardBlob(ride, m, { weightKg }) {
   ctx.fillText(ride.name.toUpperCase().slice(0, 28), 72, 240);
 
   // recorrido
-  const box = { x: 72, y: 290, w: W - 144, h: 600 };
+  const box = { x: 72, y: 290, w: W - 144, h: story ? 1000 : 600 };
   const segs = projectSegments(ride.points, box);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -184,7 +197,7 @@ export async function shareCardBlob(ride, m, { weightKg }) {
     const col = i % 2;
     const row = Math.floor(i / 2);
     const x = 72 + col * 480;
-    const y = 960 + row * 120;
+    const y = (story ? 1400 : 960) + row * (story ? 150 : 120);
     ctx.fillStyle = '#a7afa9';
     ctx.font = '600 28px Inter, system-ui, Arial, sans-serif';
     ctx.fillText(st.label.toUpperCase(), x, y);
@@ -202,4 +215,81 @@ export async function shareCardBlob(ride, m, { weightKg }) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('sin imagen'))), 'image/png');
   });
+}
+
+// Tarjeta de logros (9:16): medallas ganadas y récords, con el resumen del ride al pie.
+// items: [{ img: HTMLImageElement | null, title, desc }]
+export async function achievementsCardBlob({ ride, m, items, heading = 'LOGROS' }) {
+  await FONTS();
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  drawBase(ctx, W, H, ride?.startedAt ?? Date.now());
+  ctx.fillStyle = '#d4ff3c';
+  ctx.font = '800 120px "Barlow Condensed", "Arial Narrow", sans-serif';
+  ctx.fillText(heading, 72, 300);
+  if (ride) {
+    ctx.fillStyle = '#f4f6f2';
+    ctx.font = '700 56px "Barlow Condensed", "Arial Narrow", sans-serif';
+    ctx.fillText(ride.name.toUpperCase().slice(0, 34), 72, 380);
+  }
+  const list = items.slice(0, 6);
+  const big = list.length === 1;
+  const rowH = big ? 900 : Math.min(250, 1080 / list.length);
+  let y = big ? 470 : 470;
+  for (const it of list) {
+    if (big) {
+      if (it.img) ctx.drawImage(it.img, (W - 560) / 2, y, 560, 560);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f4f6f2';
+      ctx.font = '800 96px "Barlow Condensed", "Arial Narrow", sans-serif';
+      ctx.fillText(it.title.toUpperCase(), W / 2, y + 680);
+      ctx.fillStyle = '#a7afa9';
+      ctx.font = '500 36px Inter, system-ui, Arial, sans-serif';
+      wrap(ctx, it.desc, W / 2, y + 760, W - 200, 48);
+      ctx.textAlign = 'left';
+    } else {
+      const s = rowH - 30;
+      if (it.img) ctx.drawImage(it.img, 72, y, s, s);
+      ctx.fillStyle = '#f4f6f2';
+      ctx.font = '700 60px "Barlow Condensed", "Arial Narrow", sans-serif';
+      ctx.fillText(it.title.toUpperCase().slice(0, 30), 72 + s + 36, y + s / 2 - 4);
+      ctx.fillStyle = '#a7afa9';
+      ctx.font = '500 30px Inter, system-ui, Arial, sans-serif';
+      ctx.fillText(it.desc.slice(0, 52), 72 + s + 36, y + s / 2 + 42);
+    }
+    y += rowH;
+  }
+  if (ride && m) {
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.beginPath();
+    ctx.roundRect(72, H - 330, W - 144, 200, 28);
+    ctx.fill();
+    const stats = cardStats(ride, m).filter((x) => ['Distancia', 'Tiempo activo', 'Subida'].includes(x.label));
+    stats.forEach((st, i) => {
+      const x = 112 + i * 310;
+      ctx.fillStyle = '#a7afa9';
+      ctx.font = '600 26px Inter, system-ui, Arial, sans-serif';
+      ctx.fillText(st.label.toUpperCase(), x, H - 262);
+      ctx.fillStyle = i === 0 ? '#d4ff3c' : '#f4f6f2';
+      ctx.font = '700 64px "Barlow Condensed", "Arial Narrow", sans-serif';
+      ctx.fillText(st.unit ? `${st.value} ${st.unit}` : st.value, x, H - 190);
+    });
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('sin imagen'))), 'image/png');
+  });
+}
+
+function wrap(ctx, text, x, y, maxW, lh) {
+  const words = String(text).split(' ');
+  let line = '';
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); line = w; y += lh; } else line = t;
+  }
+  if (line) ctx.fillText(line, x, y);
 }

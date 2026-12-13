@@ -31,7 +31,7 @@ import {
   initStore, onStoreError, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
-import { shareCardBlob, shareFileName } from './share.js';
+import { shareCardBlob, achievementsCardBlob, shareFileName } from './share.js';
 
 const $ = (sel) => document.querySelector(sel);
 const els = {
@@ -2051,6 +2051,7 @@ function showAward(a, { rideId, at, fresh = false, idx = 0, total = 1 } = {}) {
     <p class="aw-desc">${a.desc}${at ? ` Lo ganaste el ${new Date(at).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' })}.` : ''}</p>`;
   $('#award-actions').innerHTML = `
     ${!fresh && rideId && rideId !== openId ? '<button class="btn" id="award-ride" type="button">Ver el ride</button>' : ''}
+    <button class="btn" id="award-share" type="button">Compartir</button>
     <button class="btn primary" id="award-ok" type="button">${fresh && idx + 1 < total ? 'Siguiente' : fresh ? '¡Genial!' : 'Cerrar'}</button>`;
   $('#award-ok').addEventListener('click', () => {
     if (fresh && awardQueue.length) {
@@ -2061,6 +2062,18 @@ function showAward(a, { rideId, at, fresh = false, idx = 0, total = 1 } = {}) {
   $('#award-ride')?.addEventListener('click', () => {
     closeAward();
     openRide(rideId);
+  });
+  $('#award-share').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const ride = rideId ? getRide(rideId) : null;
+      await shareImage(await achievementsBlob([a], ride), shareFileName(`premio-${a.title}`), a.title);
+    } catch {
+      toast('No se pudo crear la imagen', 4000);
+    } finally {
+      btn.disabled = false;
+    }
   });
   box.hidden = false;
   $('#award-ok').focus();
@@ -3372,27 +3385,84 @@ function exportOpen() {
 }
 
 // Tarjeta PNG: en el teléfono abre el menú para compartir; en el escritorio la descarga.
-async function shareOpen() {
-  const ride = getRide(openId);
-  if (!ride) return;
-  try {
-    const m = rideMetrics(ride, { weightKg });
-    const blob = await shareCardBlob(ride, m, { weightKg });
-    const file = new File([blob], shareFileName(ride.name), { type: 'image/png' });
-    if (navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: ride.name });
-        return;
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-      }
+// ---- Compartir: resumen (historia o publicación), logros e ir al video 3D ----
+// Se usa la hoja de compartir del teléfono: desde ahí van a Instagram, WhatsApp, Facebook, TikTok, X, Strava…
+async function shareImage(blob, name, title) {
+  const file = new File([blob], name, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return;
     }
-    downloadBlob(blob, file.name);
-    toast('Tarjeta guardada');
+  }
+  downloadBlob(blob, file.name);
+  toast('Imagen guardada');
+}
+
+// La medalla SVG como imagen, para dibujarla en la tarjeta.
+async function medalImage(a) {
+  const svg = medalSvg(a, { size: 512 }).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
   } catch {
-    toast('No se pudo crear la tarjeta', 4000);
+    return null;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 }
+
+// Premios y récords ganados en este ride.
+function rideAchievements(ride) {
+  const awards = earnedAwards(listRides(), { best5k }).filter((e) => e.rideId === ride.id).map((e) => e.award || awardById(e.id)).filter(Boolean);
+  const rec = awardById('record');
+  const records = (ride.records || []).map((k) => ({ ...rec, title: RECORDS[k]?.label || 'Récord personal', desc: 'Nuevo récord personal en Rodada.' }));
+  return [...records, ...awards.filter((a) => a.id !== 'record')];
+}
+
+async function achievementsBlob(list, ride) {
+  const items = await Promise.all(list.map(async (a) => ({ img: await medalImage(a), title: a.title, desc: a.desc })));
+  const m = ride ? rideMetrics(ride, { weightKg }) : null;
+  return achievementsCardBlob({ ride, m, items, heading: list.length === 1 ? (list[0].kind === 'special' && list[0].id === 'record' ? 'RÉCORD' : 'NUEVO PREMIO') : 'LOGROS' });
+}
+
+function shareOpen() {
+  const ride = getRide(openId);
+  if (!ride) return;
+  const n = rideAchievements(ride).length;
+  const opt = $('#share-sheet [data-kind="logros"]');
+  opt.hidden = !n;
+  opt.querySelector('small').textContent = n === 1 ? '1 premio o récord de este ride' : `${n} premios y récords de este ride`;
+  $('#share-sheet').hidden = false;
+}
+
+$('#share-sheet').addEventListener('click', async (e) => {
+  if (e.target === e.currentTarget || e.target.closest('#share-close')) { $('#share-sheet').hidden = true; return; }
+  const btn = e.target.closest('[data-kind]');
+  if (!btn) return;
+  const ride = getRide(openId);
+  if (!ride) return;
+  const kind = btn.dataset.kind;
+  if (kind === 'video') { $('#share-sheet').hidden = true; openStudio(); return; }
+  btn.disabled = true;
+  try {
+    const m = rideMetrics(ride, { weightKg });
+    const blob = kind === 'logros'
+      ? await achievementsBlob(rideAchievements(ride), ride)
+      : await shareCardBlob(ride, m, { weightKg, format: kind });
+    $('#share-sheet').hidden = true;
+    await shareImage(blob, shareFileName(`${ride.name}${kind === 'logros' ? '-logros' : kind === 'story' ? '-historia' : ''}`), ride.name);
+  } catch {
+    toast('No se pudo crear la imagen', 4000);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function removeOpen() {
   if (!openId) return;
