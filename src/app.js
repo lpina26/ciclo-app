@@ -17,6 +17,7 @@ import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.j
 import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
+import { mergeRides, mergeCandidates } from './merge.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
@@ -1172,6 +1173,54 @@ for (const b of document.querySelectorAll('#complete-part button')) {
 }
 
 $('#detail-complete').addEventListener('click', () => openComplete());
+
+// ---- Unir rides: cuando una salida quedó partida en dos (la app se cerró, se reinició, etc.) ----
+function renderMerge(ride) {
+  const cands = mergeCandidates(ride, listRides());
+  const btn = $('#detail-merge');
+  btn.hidden = !cands.length;
+  btn.setAttribute('aria-expanded', 'false');
+  const box = $('#merge-box');
+  box.hidden = true;
+  if (!cands.length) return;
+  const hora = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  const own = rideMetrics(ride, { weightKg }).distanceM;
+  $('#merge-mid').value = '';
+  box.querySelector('ul').innerHTML = cands.map((c) => {
+    let total = own + rideMetrics(c, { weightKg }).distanceM;
+    try { const { ride: m } = mergeRides(ride, c); total = rideMetrics(m, { weightKg }).distanceM; } catch { /* se muestra la suma */ }
+    return `<li><button class="merge-opt" type="button" data-id="${c.id}">
+      <b>${hora(c.startedAt)} · ${fmtKm(rideMetrics(c, { weightKg }).distanceM)} km</b>
+      <span>Juntos: ${fmtKm(total)} km, más los km del medio</span></button></li>`;
+  }).join('');
+}
+$('#detail-merge').addEventListener('click', (e) => {
+  const box = $('#merge-box');
+  box.hidden = !box.hidden;
+  e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
+  if (!box.hidden) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+});
+$('#merge-box').addEventListener('click', async (e) => {
+  const opt = e.target.closest('.merge-opt');
+  if (!opt) return;
+  const a = getRide(openId), b = getRide(opt.dataset.id);
+  if (!a || !b) return;
+  const midKm = parseFloat(String($('#merge-mid').value || '').replace(',', '.')) || 0;
+  let res;
+  try { res = mergeRides(a, b, { midKm }); } catch (err) { toast(err.message, 4000); return; }
+  const { ride, removedId, droppedExtraM } = res;
+  ride.metrics = rideMetrics(ride, { weightKg });
+  ride.metricsV = 2;
+  const lost = droppedExtraM > 0 ? ` Se quitarán ${fmtKm(droppedExtraM)} km completados a mano que quedaban entre los dos.` : '';
+  if (!confirm(`¿Unir los dos rides en uno de ${fmtKm(ride.metrics.distanceM)} km?${lost} No se puede deshacer.`)) return;
+  if (!saveRide(ride)) { toast('No se pudo unir los rides', 4000); return; }
+  await movePhotos(removedId, ride.id).catch(() => 0);
+  deleteRide(removedId);
+  renderRides();
+  openRide(ride.id);
+  renderPhotos(ride.id);
+  toast(`Rides unidos: ${fmtKm(ride.metrics.distanceM)} km`);
+});
 $('#complete-close').addEventListener('click', closeComplete);
 $('#complete-pick').addEventListener('click', startPick);
 $('#pick-cancel').addEventListener('click', stopPick);
@@ -3242,6 +3291,7 @@ function openRide(id) {
   const recEl = $('#detail-records');
   recEl.hidden = !ride.records?.length;
   if (ride.records?.length) recEl.innerHTML = ride.records.map((r) => `<span>${TROPHY}Récord: ${RECORDS[r]?.label || r}</span>`).join('');
+  renderMerge(ride);
   const extraEl = $('#detail-extra');
   extraEl.hidden = !m.extra;
   if (m.extra) extraEl.textContent = `Incluye ${fmtKm(m.extra.distanceM)} km completados a mano`;

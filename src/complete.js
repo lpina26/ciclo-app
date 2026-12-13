@@ -95,7 +95,7 @@ export function buildExtraStart(points, input) {
 
 /** Suma de los tramos agregados a mano (inicio y final). */
 export function extraTotals(ride) {
-  const parts = [ride?.extraStart, ride?.extra].filter(Boolean);
+  const parts = [ride?.extraStart, ride?.extraMid, ride?.extra].filter(Boolean);
   if (!parts.length) return null;
   return parts.reduce((a, x) => ({
     distanceM: a.distanceM + x.distanceM,
@@ -111,7 +111,7 @@ export function rideMetrics(ride, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
   const x = extraTotals(ride);
   if (!x) return m;
   // las calorías se calculan por tramo, cada uno a su propia velocidad
-  const kcal = [ride.extraStart, ride.extra].filter(Boolean)
+  const kcal = [ride.extraStart, ride.extraMid, ride.extra].filter(Boolean)
     .reduce((a, p) => a + (Math.max(0, metForKmh((p.distanceM / 1000) / (p.movingMs / 3600000)) - 1) * weightKg * p.movingMs) / 3600000, 0);
   const kmh = (x.distanceM / 1000) / (x.movingMs / 3600000);
   const out = { ...m };
