@@ -389,7 +389,7 @@ function checkAutoPause() {
 // Guarda el ride en curso para no perderlo si la página se cierra o se recarga.
 function persistDraft() {
   if (!startedAt || !recorder.points.length) return;
-  saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal });
+  saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal, state: recorder.state });
 }
 
 const recorder = new Recorder({
@@ -441,7 +441,13 @@ async function keepAwake(on) {
   } catch {
     wakeLock = null; // sin soporte o sin permiso: la grabación sigue igual
   }
+  if (on && !wakeLock && !awakeWarned) {
+    awakeWarned = true;
+    // después de los avisos de inicio, para no taparlos
+    setTimeout(() => toast('Tu teléfono puede apagar la pantalla solo. Para no cortar el GPS, pon el bloqueo automático en "Nunca" durante el ride y usa Descanso.', 7000), 5000);
+  }
 }
+let awakeWarned = false;
 
 // ---------- Modo descanso: pantalla negra de bajo consumo con la grabación activa ----------
 // La pantalla no se apaga (el navegador seguiría sin GPS), pero casi todos los píxeles quedan negros.
@@ -492,6 +498,8 @@ for (const ev of ['pointerdown', 'keydown', 'wheel']) {
 setInterval(() => {
   const busy = !$('#finish').hidden || !$('#studio').hidden;
   if (recorder.state === 'recording' && !restOn && !busy && performance.now() - lastTouch > REST_AFTER_MS) enterRest();
+  // algunos teléfonos sueltan el bloqueo de pantalla sin avisar: se vuelve a pedir
+  if (recorder.state === 'recording' && !wakeLock && !document.hidden) keepAwake(true);
   if (restOn) updateRestClock();
 }, 5000);
 
@@ -522,20 +530,22 @@ function resolveHidden(point) {
   const gap = hidden;
   hidden = null;
   const offMin = Math.round((gap.back - gap.at) / 60000);
+  const what = gap.closed ? 'Rodada estuvo cerrada' : 'La pantalla estuvo apagada';
   if (!gap.last || !(point.t > gap.last.t)) return;
   const kmh = (haversine(gap.last, point) / ((point.t - gap.last.t) / 1000)) * 3.6;
   if (kmh >= RESUME_KMH) {
+    delete point.seg; // al reanudar, el recorder marca corte de tramo: aquí el hueco sí cuenta
     point.gap = true; // seguiste pedaleando: distancia en línea recta y tiempo cuentan
     activeMs = gap.activeMs + (performance.now() - gap.at);
     activeSince = performance.now();
     setAutoPaused(false);
-    toast(`La pantalla estuvo apagada ${offMin || 1} min. Se sumó el tramo en línea recta; usa Descanso para grabar la ruta exacta.`, 6000);
+    toast(`${what} ${offMin || 1} min. Se sumó ese tramo en línea recta; usa Descanso para grabar la ruta exacta.`, 6000);
   } else {
     point.seg = true; // estuviste detenido: el hueco no cuenta como entrenamiento
     activeMs = gap.activeMs;
     activeSince = performance.now();
     setAutoPaused(false);
-    toast(`La pantalla estuvo apagada ${offMin || 1} min y no avanzaste: ese tiempo no cuenta.`, 5000);
+    toast(`${what} ${offMin || 1} min y no avanzaste: ese tiempo no cuenta.`, 5000);
   }
 }
 
@@ -592,6 +602,18 @@ function setControls(state) {
 }
 
 function startRide() {
+  if (recorder.state === 'idle' && pendingDraft) {
+    // había un ride sin terminar y se pulsó Iniciar: se guarda antes de empezar el nuevo
+    const old = pendingDraft;
+    pendingDraft = null;
+    hideRecover();
+    const saved = archiveDraft(old);
+    clearDraft();
+    if (saved) {
+      renderRides();
+      toast(`Guardé tu ride anterior sin terminar (${fmtKm(saved.metrics.distanceM)} km). Puedes completarlo desde el historial.`, 5000);
+    }
+  }
   if (recorder.state === 'idle') {
     startedAt = Date.now();
     activeMs = 0;
@@ -757,7 +779,10 @@ function hideRecover() {
   els.recover.hidden = true;
 }
 
-function recoverDraft() {
+// Ventana para retomar solo: si la app se cerró hace menos de esto, el ride sigue sin preguntar.
+const AUTO_RESUME_MS = 3 * 3600000;
+
+function recoverDraft({ auto = false } = {}) {
   const d = pendingDraft;
   pendingDraft = null;
   if (!d) return;
@@ -768,23 +793,25 @@ function recoverDraft() {
   resetCoach(d.points);
   renderLive(recorder.points);
   mapView.fitTrack(recorder.points);
+  hideRecover();
+  if (d.state !== 'paused') {
+    // estabas grabando cuando se cerró: se retoma de inmediato
+    startRide();
+    const awayMs = Math.max(0, Date.now() - (d.savedAt || Date.now()));
+    hidden = { at: performance.now() - awayMs, activeMs: d.activeMs || 0, last: d.points[d.points.length - 1], back: performance.now(), closed: true };
+    toast(auto ? 'Recuperé tu ride y sigo grabando.' : 'Ride recuperado: sigo grabando.', 4500);
+    speak('Ride recuperado. Sigo grabando.');
+    return;
+  }
   setControls('paused');
   setStatus('idle', 'En pausa');
   updateClock();
-  hideRecover();
-  toast('Ride recuperado en pausa. Pulsa Continuar para seguir.', 4000);
+  toast('Ride recuperado en pausa. Pulsa Reanudar para seguir.', 4000);
 }
 
-// Guarda el borrador tal cual (hasta donde llegó el GPS) y abre el formulario para completar el resto.
-function saveDraftAndComplete() {
-  const d = pendingDraft;
-  pendingDraft = null;
-  hideRecover();
-  if (!d || d.points.length < 2) {
-    clearDraft();
-    toast('El ride tenía muy pocos puntos para guardarlo');
-    return;
-  }
+// Convierte el borrador en un ride guardado (interrumpido). Devuelve el ride o null.
+function archiveDraft(d) {
+  if (!d || d.points.length < 2) return null;
   const last = d.points[d.points.length - 1];
   const ride = {
     id: newRideId(),
@@ -798,7 +825,21 @@ function saveDraftAndComplete() {
     goal: d.goal || { type: 'none' },
     interrupted: true,
   };
-  if (!saveRide(ride)) {
+  return saveRide(ride) ? ride : null;
+}
+
+// Guarda el borrador tal cual (hasta donde llegó el GPS) y abre el formulario para completar el resto.
+function saveDraftAndComplete() {
+  const d = pendingDraft;
+  pendingDraft = null;
+  hideRecover();
+  if (!d || d.points.length < 2) {
+    clearDraft();
+    toast('El ride tenía muy pocos puntos para guardarlo');
+    return;
+  }
+  const ride = archiveDraft(d);
+  if (!ride) {
     toast('No se pudo guardar: el almacenamiento está lleno', 4500);
     return;
   }
@@ -3165,7 +3206,8 @@ if (!localStorage.getItem('ciclo:awards-init')) {
   localStorage.setItem('ciclo:awards-init', '1');
 }
 renderRides();
-showRecover();
+if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
+else showRecover();
 renderWeather();
 loadWeather();
 // al volver a la app, el clima se refresca si tiene más de 30 min

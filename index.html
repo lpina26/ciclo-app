@@ -116,7 +116,23 @@
       transition: max-height 0.45s var(--ease);
     }
     .sheet.collapsed { max-height: none; }
-    .sheet.collapsed .sheet-body { display: none; }
+    /* panel minimizado: el mapa queda libre, pero los datos clave y los controles siguen a mano */
+    .sheet.collapsed .sheet-body { overflow: hidden; padding-bottom: 12px; }
+    .sheet.collapsed .sheet-body > :not(.hero):not(.controls) { display: none !important; }
+    .sheet.collapsed .hero::before, .sheet.collapsed .hero-top { display: none; }
+    .sheet.collapsed .hero { display: flex; align-items: center; gap: 14px; }
+    .sheet.collapsed .dist { margin: 0; gap: 5px; }
+    .sheet.collapsed .dist b { font-size: 34px; }
+    .sheet.collapsed .dist span { font-size: 14px; }
+    .sheet.collapsed .hero-row { flex: 1; grid-template-columns: repeat(3, 1fr); padding-top: 0; border-top: 0; }
+    .sheet.collapsed .hero-row .stat:last-child { display: none; }
+    .sheet.collapsed .stat b { font-size: 19px; }
+    .sheet.collapsed .stat span { margin-top: 3px; font-size: 9.5px; }
+    .sheet.collapsed .controls { margin: 10px 0 0; }
+    /* grabando: el panel muestra solo el ride; ajustes e historial vuelven al terminar */
+    body[data-state="recording"] .sheet-body > .weight, body[data-state="paused"] .sheet-body > .weight,
+    body[data-state="recording"] .sheet-body > .goal, body[data-state="paused"] .sheet-body > .goal,
+    body[data-state="recording"] .sheet-body > .rides-wrap, body[data-state="paused"] .sheet-body > .rides-wrap { display: none; }
     .grip { display: block; width: 100%; height: 28px; flex: none; position: relative; }
     .grip::before { content: ""; position: absolute; left: 50%; top: 11px; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: var(--ink-3); opacity: 0.75; }
     .sheet-body { overflow-y: auto; min-height: 0; -webkit-overflow-scrolling: touch; padding: 0 18px 18px; }
@@ -795,6 +811,9 @@
       z-index: 9; text-align: center;
     }
     #toast.on { opacity: 1; transform: translate(-50%, 0); }
+    /* grabando, los avisos salen arriba para no tapar Pausar ni Finalizar */
+    body[data-state="recording"] #toast, body[data-state="paused"] #toast { bottom: auto; top: calc(78px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -12px); }
+    body[data-state="recording"] #toast.on, body[data-state="paused"] #toast.on { transform: translate(-50%, 0); }
 
     @media (min-width: 900px) {
       .topbar { left: 20px; right: 20px; justify-content: flex-start; }
@@ -889,7 +908,7 @@
   </section>
 
   <section class="sheet" id="sheet" aria-label="Grabación y rides">
-    <button class="grip" id="grip" type="button" aria-expanded="true" aria-controls="sheet-body" aria-label="Mostrar u ocultar el panel"></button>
+    <button class="grip" id="grip" type="button" aria-expanded="true" aria-controls="sheet-body" aria-label="Agrandar o achicar el panel"></button>
     <div class="sheet-body" id="sheet-body">
       <div class="recover" id="recover" hidden role="alert">
         <p id="recover-text"></p>
