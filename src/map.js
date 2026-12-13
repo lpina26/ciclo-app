@@ -63,6 +63,22 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         'circle-stroke-width': 2,
       },
     });
+    map.addSource('extra', { type: 'geojson', data: EMPTY });
+    map.addLayer({
+      id: 'extra-line',
+      type: 'line',
+      source: 'extra',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': '#ffb547', 'line-width': 4, 'line-dasharray': [1.2, 1.6], 'line-opacity': 0.95 },
+    });
+    map.addLayer({
+      id: 'extra-end',
+      type: 'circle',
+      source: 'extra',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: { 'circle-radius': 8, 'circle-color': '#ffb547', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5 },
+    });
     map.addSource('here', {
       type: 'geojson',
       data: { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: center } },
@@ -92,12 +108,22 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
   let pendingTrack = null;
   let pendingHere = null;
   let pendingEnds = null;
+  let pendingExtra = null;
   map.on('ready-layers', () => {
     ready = true;
     if (pendingTrack) applyTrack(pendingTrack);
     if (pendingHere) applyHere(pendingHere);
     if (pendingEnds) applyEnds(pendingEnds);
+    if (pendingExtra) applyExtra(pendingExtra);
   });
+
+  // Tramo agregado por el rider: línea punteada desde donde se cortó el GPS hasta donde terminó.
+  function applyExtra({ from, to }) {
+    const feats = [];
+    if (from && to) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[from.lon, from.lat], [to.lon, to.lat]] } });
+    if (to) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [to.lon, to.lat] } });
+    map.getSource('extra')?.setData({ type: 'FeatureCollection', features: feats });
+  }
 
   function applyTrack(points) {
     map.getSource('track')?.setData({
@@ -144,6 +170,10 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       if (!point) return;
       pendingHere = point;
       if (ready) applyHere(point);
+    },
+    setExtra(from, to) {
+      pendingExtra = { from, to };
+      if (ready) applyExtra(pendingExtra);
     },
     setEnds(points) {
       pendingEnds = points;

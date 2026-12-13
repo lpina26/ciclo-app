@@ -76,10 +76,24 @@ test('restore carga un borrador en pausa, sin GPS hasta reanudar', () => {
   assert.equal(r.points.length, 2);
 });
 
-test('avisa para guardar un borrador cada 15 puntos', () => {
+test('avisa para guardar un borrador cada 5 puntos (se pierde lo mínimo si se acaba la batería)', () => {
   let drafts = 0;
   const r = new Recorder({ onDraft: () => drafts++ });
   r.start();
   for (let i = 0; i < 30; i++) watcher.ok(fix(i));
-  assert.equal(drafts, 2);
+  assert.equal(drafts, 6);
+});
+
+test('tras una pausa, el primer punto abre un tramo nuevo', () => {
+  const r = new Recorder();
+  r.start();
+  watcher.ok(fix(0));
+  watcher.ok(fix(1));
+  r.pause();
+  r.start();
+  watcher.ok(fix(2));
+  watcher.ok(fix(3));
+  assert.equal(r.points[2].seg, true);
+  assert.equal(r.points[3].seg, undefined);
+  assert.equal(r.points[1].seg, undefined);
 });

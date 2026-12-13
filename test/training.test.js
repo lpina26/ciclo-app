@@ -140,3 +140,17 @@ test('balance final cuando no se alcanza la meta', () => {
   const d = nextTraining({ type: 'distance', value: 30 }, m, []);
   assert.ok(d.some((t) => /Te faltaron 18,8 km para tus 30 km/.test(t)));
 });
+
+test('pantalla apagada pedaleando: el hueco cuenta en línea recta aunque sea largo', async () => {
+  const { computeMetrics } = await import('../src/metrics.js');
+  const a = route(3, 20);
+  const last = a[a.length - 1];
+  // 10 min sin puntos y 3,33 km más adelante (20 km/h)
+  const jump = { ...last, lat: last.lat + 3333 / 111195, t: last.t + 600000, gap: true };
+  const m = computeMetrics([...a, jump]);
+  assert.ok(Math.abs(m.distanceM - 6333) < 120, `distancia ${m.distanceM}`);
+  assert.ok(Math.abs(m.avgKmh - 20) < 0.6, `promedio ${m.avgKmh}`);
+  // sin la marca, un hueco de 10 min se toma como pausa
+  const sin = computeMetrics([...a, { ...jump, gap: undefined }]);
+  assert.ok(sin.distanceM < 3100);
+});

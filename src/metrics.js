@@ -165,7 +165,7 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
     }
 
     // Pausa del usuario (o del reloj): se retoma desde aquí sin sumar el trayecto ni el tiempo detenido.
-    if (p.seg || (p.t - prev.t) / 1000 > MAX_GAP_S) {
+    if (p.seg || (!p.gap && (p.t - prev.t) / 1000 > MAX_GAP_S)) {
       if (p.t > prev.t) result.pausedMs += p.t - prev.t;
       prev = p;
       lastGoodT = p.t;

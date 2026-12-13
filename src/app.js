@@ -5,6 +5,7 @@ import { splitsFor, detectClimbs } from './analysis.js';
 import { LEVELS } from './workshop.js';
 import { renderRideVideo, FORMATS } from './studio.js';
 import { buildTimeline } from './cinema.js';
+import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
@@ -361,7 +362,8 @@ function isMoving(point, all) {
 }
 
 function checkAutoPause() {
-  if (!autoPauseOn || autoPaused || recorder.state !== 'recording' || !lastMoveAt) return;
+  // con la pantalla apagada no se decide nada: al volver, resolveHidden ve qué pasó en el hueco
+  if (!autoPauseOn || autoPaused || recorder.state !== 'recording' || !lastMoveAt || hidden || document.hidden) return;
   const now = performance.now();
   if (now - lastMoveAt < AUTO_PAUSE_MS) return;
   // el tiempo detenido no cuenta: se suma solo hasta el último avance
@@ -381,6 +383,7 @@ function persistDraft() {
 
 const recorder = new Recorder({
   onPoint(point, all) {
+    resolveHidden(point);
     if (isMoving(point, all)) {
       lastMoveAt = performance.now();
       if (autoPaused) {
@@ -423,9 +426,101 @@ async function keepAwake(on) {
   }
 }
 
+// ---------- Modo descanso: pantalla negra de bajo consumo con la grabación activa ----------
+// La pantalla no se apaga (el navegador seguiría sin GPS), pero casi todos los píxeles quedan negros.
+const REST_AFTER_MS = 60000; // sin tocar la pantalla este tiempo, entra solo
+let restOn = false;
+let restTimer = 0;
+let restDrift = 0;
+let lastTouch = performance.now();
+
+function enterRest() {
+  if (recorder.state === 'idle' || restOn) return;
+  restOn = true;
+  $('#rest').hidden = false;
+  $('#rest-state').textContent = document.body.classList.contains('autopaused') ? 'Pausa automática' : recorder.state === 'paused' ? 'En pausa' : 'Entrenando';
+  renderLive(recorder.points);
+  updateClock();
+  updateRestClock();
+  clearInterval(restTimer);
+  // la hora y un leve desplazamiento cada 30 s, para no marcar la pantalla
+  restTimer = setInterval(() => {
+    updateRestClock();
+    restDrift = (restDrift + 1) % 6;
+    const dx = [0, 12, -10, 6, -14, 8][restDrift];
+    const dy = [0, -18, 14, 22, -8, -24][restDrift];
+    $('#rest-inner').style.transform = `translate(${dx}px, ${dy}px)`;
+  }, 30000);
+}
+
+function exitRest() {
+  if (!restOn) return;
+  restOn = false;
+  $('#rest').hidden = true;
+  clearInterval(restTimer);
+  lastTouch = performance.now();
+}
+
+function updateRestClock() {
+  $('#rest-clock').textContent = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  $('#rest-state').textContent = document.body.classList.contains('autopaused') ? 'Pausa automática' : recorder.state === 'paused' ? 'En pausa' : 'Entrenando';
+}
+
+$('#btn-rest').addEventListener('click', enterRest);
+$('#rest').addEventListener('click', exitRest);
+$('#rest').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') exitRest(); });
+for (const ev of ['pointerdown', 'keydown', 'wheel']) {
+  document.addEventListener(ev, () => { if (!restOn) lastTouch = performance.now(); }, { passive: true, capture: true });
+}
+setInterval(() => {
+  const busy = !$('#finish').hidden || !$('#studio').hidden;
+  if (recorder.state === 'recording' && !restOn && !busy && performance.now() - lastTouch > REST_AFTER_MS) enterRest();
+  if (restOn) updateRestClock();
+}, 5000);
+
+// ---------- Pantalla apagada o app en segundo plano ----------
+// El navegador deja de entregar el GPS. Al volver, el primer punto decide qué pasó en el hueco:
+// si avanzaste a ritmo de pedaleo, se suma en línea recta como entrenamiento; si no, cuenta como pausa.
+let hidden = null;   // { at: performance.now(), activeMs, last: último punto }
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && recorder.state === 'recording') keepAwake(true);
+  if (document.visibilityState === 'hidden') {
+    if (recorder.state === 'recording' && !hidden) {
+      hidden = { at: performance.now(), activeMs: currentActiveMs(), last: recorder.points[recorder.points.length - 1] || null };
+      persistDraft();
+    }
+    return;
+  }
+  if (recorder.state === 'recording') {
+    keepAwake(true);
+    lastMoveAt = performance.now(); // la pausa automática espera al primer punto nuevo
+    if (hidden && performance.now() - hidden.at > 20000) hidden.back = performance.now();
+    else hidden = null;
+  }
 });
+
+// Llamada con cada punto nuevo: resuelve el hueco de la pantalla apagada.
+function resolveHidden(point) {
+  if (!hidden || !hidden.back) return;
+  const gap = hidden;
+  hidden = null;
+  const offMin = Math.round((gap.back - gap.at) / 60000);
+  if (!gap.last || !(point.t > gap.last.t)) return;
+  const kmh = (haversine(gap.last, point) / ((point.t - gap.last.t) / 1000)) * 3.6;
+  if (kmh >= RESUME_KMH) {
+    point.gap = true; // seguiste pedaleando: distancia en línea recta y tiempo cuentan
+    activeMs = gap.activeMs + (performance.now() - gap.at);
+    activeSince = performance.now();
+    setAutoPaused(false);
+    toast(`La pantalla estuvo apagada ${offMin || 1} min. Se sumó el tramo en línea recta; usa Descanso para grabar la ruta exacta.`, 6000);
+  } else {
+    point.seg = true; // estuviste detenido: el hueco no cuenta como entrenamiento
+    activeMs = gap.activeMs;
+    activeSince = performance.now();
+    setAutoPaused(false);
+    toast(`La pantalla estuvo apagada ${offMin || 1} min y no avanzaste: ese tiempo no cuenta.`, 5000);
+  }
+}
 
 // Si la página se cierra mientras se graba, se guarda el último tramo.
 window.addEventListener('pagehide', () => {
@@ -444,6 +539,13 @@ function renderLive(points) {
   els.alt.textContent = m.currentEle != null ? Math.round(m.currentEle).toLocaleString('es-CL') : '—';
   mapView.setTrack(points);
   renderCoach(m, points);
+  if (restOn) {
+    $('#rest-km').textContent = fmtKm(m.distanceM);
+    $('#rest-speed').textContent = fmtNum(m.currentKmh);
+    $('#rest-avg').textContent = fmtNum(m.avgKmh);
+    const next = SPLIT_M - (m.distanceM % SPLIT_M);
+    $('#rest-next').textContent = startedAt ? `Próximo reporte en ${fmtNum(next / 1000)} km` : '';
+  }
 }
 
 function updateClock() {
@@ -453,6 +555,7 @@ function updateClock() {
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   els.timer.textContent = h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  if (restOn) $('#rest-time').textContent = els.timer.textContent;
 }
 
 function setControls(state) {
@@ -463,6 +566,8 @@ function setControls(state) {
   els.startLabel.textContent = state === 'paused' ? 'Reanudar' : 'Iniciar';
   els.start.setAttribute('aria-label', state === 'paused' ? 'Reanudar entrenamiento' : 'Iniciar entrenamiento');
   els.stop.disabled = state === 'idle';
+  $('#btn-rest').hidden = state === 'idle';
+  if (state === 'idle') exitRest();
   document.body.dataset.state = state;
   if (state === 'idle') els.coach.hidden = true;
 }
@@ -607,8 +712,10 @@ function showRecover() {
     pendingDraft = null;
     return;
   }
-  const n = pendingDraft.points.length.toLocaleString('es-CL');
-  els.recoverText.textContent = `Quedó un ride sin terminar con ${n} puntos GPS. ¿Lo recuperamos?`;
+  const pts = pendingDraft.points;
+  const km = pts.length > 1 ? fmtKm(computeMetrics(pts, { weightKg }).distanceM) : '0,00';
+  const at = new Date(pts[pts.length - 1].t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  els.recoverText.innerHTML = `<b>Quedó un ride sin terminar:</b> ${km} km, el GPS se cortó a las ${at}. Si se apagó el teléfono o el reloj, guárdalo y completa lo que faltó para no perder el entrenamiento.`;
   els.recover.hidden = false;
 }
 
@@ -633,6 +740,223 @@ function recoverDraft() {
   hideRecover();
   toast('Ride recuperado en pausa. Pulsa Continuar para seguir.', 4000);
 }
+
+// Guarda el borrador tal cual (hasta donde llegó el GPS) y abre el formulario para completar el resto.
+function saveDraftAndComplete() {
+  const d = pendingDraft;
+  pendingDraft = null;
+  hideRecover();
+  if (!d || d.points.length < 2) {
+    clearDraft();
+    toast('El ride tenía muy pocos puntos para guardarlo');
+    return;
+  }
+  const last = d.points[d.points.length - 1];
+  const ride = {
+    id: newRideId(),
+    name: defaultName(new Date(d.startedAt)),
+    startedAt: d.startedAt,
+    endedAt: last.t,
+    activeMs: Math.round(d.activeMs || 0),
+    metrics: computeMetrics(d.points, { weightKg }),
+    points: d.points,
+    source: 'recorded',
+    goal: d.goal || { type: 'none' },
+    interrupted: true,
+  };
+  if (!saveRide(ride)) {
+    toast('No se pudo guardar: el almacenamiento está lleno', 4500);
+    return;
+  }
+  clearDraft();
+  renderRides();
+  openRide(ride.id);
+  openComplete();
+}
+
+// ---------- Completar recorrido (batería agotada): el rider indica cómo terminó ----------
+let completeState = null; // { rideId, end }
+let pickHandler = null;
+
+const hhmm = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+function openComplete() {
+  const ride = getRide(openId);
+  if (!ride || ride.points.length < 2) return;
+  const last = ride.points[ride.points.length - 1];
+  const base = computeMetrics(ride.points, { weightKg });
+  completeState = { rideId: ride.id, end: ride.extra?.end || null };
+  $('#complete-lead').textContent = `Tu GPS registró hasta las ${hhmm(last.t)}, en el km ${fmtKm(base.distanceM)}. Indica cómo siguió y sumamos ese tramo a tu entrenamiento del día.`;
+  const x = ride.extra;
+  $('#complete-km').value = x ? (x.distanceM / 1000).toFixed(1) : '';
+  $('#complete-end').value = x ? hhmm(x.endedAt) : '';
+  $('#complete-pause').value = x ? Math.round((x.pauseMs || 0) / 60000) : 0;
+  $('#complete-climb').value = x?.climbM ? Math.round(x.climbM) : '';
+  $('#complete-remove').hidden = !x;
+  $('#complete-err').hidden = true;
+  updatePickLabel(ride);
+  updateCompletePreview();
+  $('#complete').hidden = false;
+}
+
+function closeComplete() {
+  $('#complete').hidden = true;
+  completeState = null;
+  const ride = getRide(openId);
+  if (ride) mapView.setExtra(ride.extra?.end ? ride.extra.from : null, ride.extra?.end || null);
+}
+
+function updatePickLabel(ride) {
+  const end = completeState?.end;
+  const b = $('#complete-pick');
+  b.classList.toggle('set', !!end);
+  if (!end) {
+    $('#complete-pick-label').textContent = 'Marcar en el mapa dónde terminaste';
+    return;
+  }
+  const s = suggestCompletion(ride.points, end, { weightKg });
+  $('#complete-pick-label').textContent = `Fin marcado · ${fmtKm(s.straightM)} km en línea recta (tocar para cambiar)`;
+}
+
+// Hora de llegada (hh:mm) → instante, el mismo día del corte; si cruza la medianoche, el día siguiente.
+function endFromInput(lastT) {
+  const v = $('#complete-end').value;
+  if (!/^\d{2}:\d{2}$/.test(v)) return null;
+  const [h, mi] = v.split(':').map(Number);
+  const d = new Date(lastT);
+  d.setHours(h, mi, 0, 0);
+  let t = d.getTime();
+  if (t < lastT - 3 * 3600000) t += 24 * 3600000;
+  return t;
+}
+
+function readCompleteInput(ride) {
+  const last = ride.points[ride.points.length - 1];
+  return {
+    distanceKm: parseFloat(String($('#complete-km').value).replace(',', '.')),
+    endedAt: endFromInput(last.t),
+    pauseMin: Number($('#complete-pause').value) || 0,
+    climbM: Number($('#complete-climb').value) || 0,
+    end: completeState?.end || null,
+  };
+}
+
+function updateCompletePreview() {
+  const ride = getRide(openId);
+  if (!ride || !completeState) return;
+  const p = $('#complete-preview');
+  const input = readCompleteInput(ride);
+  if (!(input.distanceKm > 0) || !input.endedAt) {
+    p.textContent = '';
+    return;
+  }
+  try {
+    const extra = buildExtra(ride.points, input);
+    const m = rideMetrics({ ...ride, extra }, { weightKg });
+    p.textContent = `Se suman ${fmtKm(extra.distanceM)} km en ${clockText(extra.movingMs)} a ${fmtNum(m.extra.kmh)} km/h (≈ ${Math.round(m.extra.kcal)} kcal). Tu día queda en ${fmtKm(m.distanceM)} km y ${Math.round(m.kcal).toLocaleString('es-CL')} kcal.`;
+    $('#complete-err').hidden = true;
+  } catch (e) {
+    p.textContent = '';
+    $('#complete-err').textContent = e.message;
+    $('#complete-err').hidden = false;
+  }
+}
+
+function startPick() {
+  const ride = getRide(openId);
+  if (!ride) return;
+  $('#complete').hidden = true;
+  document.body.classList.add('picking');
+  $('#pick-bar').hidden = false;
+  const last = ride.points[ride.points.length - 1];
+  mapView.map.easeTo({ center: [last.lon, last.lat], zoom: Math.min(mapView.map.getZoom(), 13), duration: 500 });
+  pickHandler = (e) => {
+    const end = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+    completeState.end = end;
+    stopPick();
+    const s = suggestCompletion(ride.points, end, { weightKg });
+    if (!$('#complete-km').value && s.distanceM) $('#complete-km').value = (s.distanceM / 1000).toFixed(1);
+    if (!$('#complete-end').value && s.endedAt) $('#complete-end').value = hhmm(s.endedAt);
+    mapView.setExtra(last, end);
+    mapView.fitTrack([...ride.points, end]);
+    updatePickLabel(ride);
+    updateCompletePreview();
+  };
+  mapView.map.once('click', pickHandler);
+}
+
+function stopPick() {
+  if (pickHandler) mapView.map.off('click', pickHandler);
+  pickHandler = null;
+  document.body.classList.remove('picking');
+  $('#pick-bar').hidden = true;
+  if (completeState) $('#complete').hidden = false;
+}
+
+function saveCompletion() {
+  const ride = getRide(openId);
+  if (!ride) return;
+  try {
+    const extra = buildExtra(ride.points, readCompleteInput(ride));
+    ride.extra = extra;
+    ride.endedAt = extra.endedAt;
+    ride.metrics = rideMetrics(ride, { weightKg });
+    if (!saveRide(ride)) throw new Error('No se pudo guardar: el almacenamiento está lleno.');
+    $('#complete').hidden = true;
+    completeState = null;
+    renderRides();
+    openRide(ride.id);
+    toast('Tramo agregado: tu entrenamiento del día quedó completo', 4000);
+  } catch (e) {
+    $('#complete-err').textContent = e.message;
+    $('#complete-err').hidden = false;
+  }
+}
+
+function removeCompletion() {
+  const ride = getRide(openId);
+  if (!ride?.extra) return;
+  delete ride.extra;
+  ride.endedAt = ride.points[ride.points.length - 1].t;
+  ride.metrics = rideMetrics(ride, { weightKg });
+  saveRide(ride);
+  $('#complete').hidden = true;
+  completeState = null;
+  renderRides();
+  openRide(ride.id);
+  toast('Tramo agregado quitado');
+}
+
+$('#detail-complete').addEventListener('click', openComplete);
+$('#complete-close').addEventListener('click', closeComplete);
+$('#complete-pick').addEventListener('click', startPick);
+$('#pick-cancel').addEventListener('click', stopPick);
+$('#complete-save').addEventListener('click', saveCompletion);
+$('#complete-remove').addEventListener('click', removeCompletion);
+for (const id of ['#complete-km', '#complete-end', '#complete-pause', '#complete-climb']) {
+  $(id).addEventListener('input', updateCompletePreview);
+}
+$('#recover-complete').addEventListener('click', saveDraftAndComplete);
+
+// ---------- Batería baja: guarda y avisa para no perder el entrenamiento ----------
+const batteryWarned = new Set();
+navigator.getBattery?.().then((b) => {
+  const check = () => {
+    if (recorder.state === 'idle' || b.charging) return;
+    for (const lvl of [0.15, 0.05]) {
+      if (b.level <= lvl && !batteryWarned.has(lvl)) {
+        batteryWarned.add(lvl);
+        persistDraft();
+        const pct = Math.round(b.level * 100);
+        toast(`Batería al ${pct} %. Tu ride se va guardando: si el teléfono se apaga, al volver podrás completarlo.`, 7000);
+        speak(`Batería al ${pct} por ciento. Tu entrenamiento se está guardando.`);
+      }
+    }
+  };
+  b.addEventListener('levelchange', check);
+  b.addEventListener('chargingchange', check);
+  window.__batteryCheck = check;
+}).catch(() => {});
 
 function discardDraft() {
   pendingDraft = null;
@@ -686,9 +1010,18 @@ function fiveKmHtml(ride, m) {
       <span>${Math.round(s.kcal).toLocaleString('es-CL')}</span>
     </div>`;
   }).join('');
+  const x = m.extra;
+  const manualRow = x
+    ? `<div class="five-row manual">
+      <b>Completado a mano<small>${fmtKm(x.distanceM)} km${x.climbM ? ` · +${Math.round(x.climbM)} m` : ''}</small></b>
+      <span>${clockText(x.movingMs)}</span>
+      <span>${fmtNum(x.kmh)}</span>
+      <span>${Math.round(x.kcal).toLocaleString('es-CL')}</span>
+    </div>`
+    : '';
   const table = splits.length
     ? `<div class="sec-h">Cada 5 km${ride.goal && ride.goal.type !== 'none' ? ` · ${fmtGoal(ride.goal)}` : ''}</div>
-       <div class="five"><div class="five-row head"><b>Tramo</b><span>Tiempo</span><span>km/h</span><span>kcal</span></div>${rows}</div>`
+       <div class="five"><div class="five-row head"><b>Tramo</b><span>Tiempo</span><span>km/h</span><span>kcal</span></div>${rows}${manualRow}</div>`
     : '';
   const tipHtml = tips.length
     ? `<div class="sec-h">Para tu próximo entrenamiento</div><ul class="tips">${tips.map((t) => `<li>${t}</li>`).join('')}</ul>`
@@ -945,7 +1278,7 @@ async function startVideo() {
     const photos = await listPhotos(studio.ride.id);
     const result = await renderRideVideo({
       ride: studio.ride,
-      metrics: computeMetrics(studio.ride.points, { weightKg }),
+      metrics: rideMetrics(studio.ride, { weightKg }),
       weightKg,
       photos,
       format,
@@ -999,13 +1332,17 @@ function openRide(id) {
   const ride = getRide(id);
   if (!ride) return;
   openId = id;
-  const m = computeMetrics(ride.points, { weightKg });
+  const m = rideMetrics(ride, { weightKg });
+  const xMoving = m.extra?.movingMs || 0;
+  const extraEl = $('#detail-extra');
+  extraEl.hidden = !m.extra;
+  if (m.extra) extraEl.textContent = `Incluye ${fmtKm(m.extra.distanceM)} km completados a mano`;
   const hora = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
   const dia = new Date(ride.startedAt).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' });
   els.detailMeta.textContent = `${hora(ride.startedAt)}–${hora(ride.endedAt || ride.startedAt)} · ${dia} · ${weightKg} kg`;
   const rows = [
     [fmtKm(m.distanceM), 'km'],
-    [formatDuration(Math.min(ride.activeMs || Infinity, m.movingMs) || ride.activeMs || m.movingMs), 'tiempo de entrenamiento'],
+    [formatDuration((Math.min(ride.activeMs || Infinity, m.movingMs - xMoving) || m.movingMs - xMoving) + xMoving), 'tiempo de entrenamiento'],
     [fmtNum(m.avgKmh), 'km/h promedio'],
     [Math.round(m.kcal).toLocaleString('es-CL'), 'kcal activas'],
     [Math.round(m.kcalTotal).toLocaleString('es-CL'), 'kcal totales'],
@@ -1041,12 +1378,14 @@ function openRide(id) {
   renderPhotos(ride.id);
   mapView.setTrack(ride.points);
   mapView.setEnds(ride.points);
-  mapView.fitTrack(ride.points);
+  mapView.setExtra(ride.extra?.end ? ride.extra.from : null, ride.extra?.end || null);
+  mapView.fitTrack(ride.extra?.end ? [...ride.points, ride.extra.end] : ride.points);
 }
 
 function closeDetail() {
   openId = null;
   els.detail.hidden = true;
+  mapView.setExtra(null, null);
 }
 
 // Descarga un archivo desde el navegador.
@@ -1074,7 +1413,7 @@ async function shareOpen() {
   const ride = getRide(openId);
   if (!ride) return;
   try {
-    const m = computeMetrics(ride.points, { weightKg });
+    const m = rideMetrics(ride, { weightKg });
     const blob = await shareCardBlob(ride, m, { weightKg });
     const file = new File([blob], shareFileName(ride.name), { type: 'image/png' });
     if (navigator.canShare?.({ files: [file] })) {

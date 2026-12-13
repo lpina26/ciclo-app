@@ -1,6 +1,6 @@
 // Lectura del GPS del dispositivo y acumulación de puntos. Solo navegador.
 
-const DRAFT_EVERY = 15; // cada cuántos puntos se avisa para guardar un borrador
+const DRAFT_EVERY = 5; // frecuente: si se acaba la batería se pierde lo mínimo // cada cuántos puntos se avisa para guardar un borrador
 
 const GPS_ERRORS = {
   1: 'Permiso de ubicación denegado. Actívalo en los ajustes del navegador para grabar.',
