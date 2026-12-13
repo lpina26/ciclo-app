@@ -7,7 +7,7 @@ import { computeMetrics } from '../src/metrics.js';
 function ride(id, t0, lat0, secs, extra = {}) {
   const points = [];
   for (let i = 0; i < secs; i++) points.push({ lat: lat0 - i * 0.000045, lon: -70.6, ele: 600, t: t0 + i * 1000 });
-  return { id, name: id, startedAt: t0, endedAt: t0 + secs * 1000, activeMs: secs * 1000, points, source: 'recorded', ...extra };
+  return { metrics: computeMetrics(points), id, name: id, startedAt: t0, endedAt: t0 + secs * 1000, activeMs: secs * 1000, points, source: 'recorded', ...extra };
 }
 const T = Date.UTC(2026, 11, 13, 11, 53);
 
@@ -59,4 +59,16 @@ test('km del medio: se suman como tramo a mano y la línea recta del hueco no se
   assert.ok(total > base);
   assert.throws(() => mergeRides(a, b, { midKm: 30 }), /no cuadra/);
   assert.ok(!a.points.some((p) => p.seg) && !b.points.some((p) => p.seg)); // no toca los originales
+});
+
+test('km perdidos dentro de los rides: se aceptan aunque el hueco entre ambos sea de 1 minuto', async () => {
+  const { rideMetrics } = await import('../src/complete.js');
+  const a = ride('a', T, -33.40, 1800);
+  const b = ride('b', T + 1860e3, -33.48, 1800);
+  const { ride: m } = mergeRides(a, b, { midKm: 2.76 });
+  assert.equal(m.extraMid.distanceM, 2760);
+  // a la velocidad media de lo grabado (~18 km/h), 2,76 km son unos 9 minutos
+  assert.ok(m.extraMid.movingMs > 8 * 60e3 && m.extraMid.movingMs < 10 * 60e3, String(m.extraMid.movingMs));
+  const parts = computeMetrics(a.points).distanceM + computeMetrics(b.points).distanceM;
+  assert.ok(Math.abs(rideMetrics(m).distanceM - (parts + 2760)) < 5);
 });

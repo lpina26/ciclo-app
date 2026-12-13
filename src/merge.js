@@ -27,9 +27,14 @@ export function mergeRides(a, b, { midKm = 0 } = {}) {
   const gapMs = first(late) - last(early);
   let extraMid = null;
   if (midKm > 0) {
-    const kmh = midKm / (gapMs / 3600e3);
-    if (!(kmh >= 3 && kmh <= 70)) throw new Error(`${String(midKm).replace('.', ',')} km en ${Math.round(gapMs / 60000)} min no cuadra (${Math.round(kmh)} km/h). Revisa los km.`);
-    extraMid = { distanceM: Math.round(midKm * 1000), movingMs: gapMs, pauseMs: 0, climbM: 0 };
+    // Los km que no se grabaron pueden estar entre las dos partes o dentro de ellas (pantalla apagada,
+    // app cerrada). El tiempo se estima a la velocidad media de lo grabado; nunca menos que el hueco.
+    const dist = (early.metrics?.distanceM || 0) + (late.metrics?.distanceM || 0);
+    const mov = (early.metrics?.movingMs || 0) + (late.metrics?.movingMs || 0);
+    if (dist > 0 && midKm * 1000 > dist) throw new Error(`${String(midKm).replace('.', ',')} km no cuadra: es más de lo que grabaron los dos rides juntos. Revisa los km.`);
+    const kmh = dist > 0 && mov > 0 ? (dist / 1000) / (mov / 3600e3) : 18;
+    const movingMs = Math.max(gapMs, Math.round((midKm / Math.min(Math.max(kmh, 8), 40)) * 3600e3));
+    extraMid = { distanceM: Math.round(midKm * 1000), movingMs, pauseMs: 0, climbM: 0 };
     // el tramo lo dio el rider: la línea recta entre las dos partes ya no se cuenta
     if (tail[0]) tail[0].seg = true;
   }

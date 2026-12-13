@@ -1191,7 +1191,7 @@ function renderMerge(ride) {
     try { const { ride: m } = mergeRides(ride, c); total = rideMetrics(m, { weightKg }).distanceM; } catch { /* se muestra la suma */ }
     return `<li><button class="merge-opt" type="button" data-id="${c.id}">
       <b>${hora(c.startedAt)} · ${fmtKm(rideMetrics(c, { weightKg }).distanceM)} km</b>
-      <span>Juntos: ${fmtKm(total)} km, más los km del medio</span></button></li>`;
+      <span>Juntos: ${fmtKm(total)} km, más los que no se grabaron</span></button></li>`;
   }).join('');
 }
 $('#detail-merge').addEventListener('click', (e) => {
