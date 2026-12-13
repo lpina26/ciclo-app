@@ -276,7 +276,8 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
           }, 'track-casing');
         }
         const vis = (id, v) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v);
-        vis('osm', on ? 'none' : 'visible');
+        // las calles quedan siempre debajo: si el satélite tarda, no aparece negro
+        vis('osm', 'visible');
         vis('sat', on ? 'visible' : 'none');
         vis('relief', on ? 'visible' : 'none');
         map.setPaintProperty('track-line', 'line-width', on ? 8 : 5);
