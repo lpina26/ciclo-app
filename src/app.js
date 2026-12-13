@@ -433,7 +433,8 @@ async function keepAwake(on) {
   try {
     if (on && !wakeLock && 'wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
+      wakeLock.addEventListener('release', () => { wakeLock = null; if (restOn) updateRestHint(); });
+      if (restOn) updateRestHint();
     } else if (!on && wakeLock) {
       await wakeLock.release();
       wakeLock = null;
@@ -444,14 +445,14 @@ async function keepAwake(on) {
   if (on && !wakeLock && !awakeWarned) {
     awakeWarned = true;
     // después de los avisos de inicio, para no taparlos
-    setTimeout(() => toast('Tu teléfono puede apagar la pantalla solo. Para no cortar el GPS, pon el bloqueo automático en "Nunca" durante el ride y usa Descanso.', 7000), 5000);
+    setTimeout(() => toast('Tu teléfono puede apagar la pantalla solo. Para no cortar el GPS, pon el bloqueo automático en "Nunca" durante el ride y usa Bloquear para el bolsillo.', 7000), 5000);
   }
 }
 let awakeWarned = false;
 
 // ---------- Modo descanso: pantalla negra de bajo consumo con la grabación activa ----------
 // La pantalla no se apaga (el navegador seguiría sin GPS), pero casi todos los píxeles quedan negros.
-const REST_AFTER_MS = 60000; // sin tocar la pantalla este tiempo, entra solo
+const REST_AFTER_MS = 20000; // sin tocar la pantalla este tiempo, se bloquea sola
 let restOn = false;
 let restTimer = 0;
 let restDrift = 0;
@@ -462,6 +463,8 @@ function enterRest() {
   restOn = true;
   $('#rest').hidden = false;
   $('#rest-state').textContent = document.body.classList.contains('autopaused') ? 'Pausa automática' : recorder.state === 'paused' ? 'En pausa' : 'Entrenando';
+  resetKnob();
+  updateRestHint();
   renderLive(recorder.points);
   updateClock();
   updateRestClock();
@@ -490,8 +493,48 @@ function updateRestClock() {
 }
 
 $('#btn-rest').addEventListener('click', enterRest);
-$('#rest').addEventListener('click', exitRest);
-$('#rest').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') exitRest(); });
+// Desbloquear: arrastrar la perilla hasta el final de la barra. Un roce corto no alcanza.
+function resetKnob(animate = false) {
+  const k = $('#rest-knob');
+  k.classList.toggle('back', animate);
+  k.style.transform = 'translateX(0)';
+}
+function updateRestHint() {
+  const hint = $('#rest-hint');
+  const off = !wakeLock;
+  hint.classList.toggle('warn', off);
+  hint.textContent = off
+    ? 'Tu teléfono podría apagar la pantalla: pon Bloqueo automático en "Nunca" (Ajustes → Pantalla y brillo)'
+    : 'Bloqueada para el bolsillo · pantalla fija · GPS grabando';
+}
+{
+  const knob = $('#rest-knob');
+  const track = $('#rest-slide');
+  let drag = null;
+  knob.addEventListener('pointerdown', (e) => {
+    drag = { id: e.pointerId, x0: e.clientX, max: track.clientWidth - knob.offsetWidth - 10 };
+    knob.classList.remove('back');
+    try { knob.setPointerCapture(e.pointerId); } catch { /* algunos navegadores no la permiten */ }
+  });
+  knob.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = Math.max(0, Math.min(drag.max, e.clientX - drag.x0));
+    knob.style.transform = `translateX(${dx}px)`;
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const done = e.clientX - drag.x0 >= drag.max * 0.9;
+    drag = null;
+    if (done) exitRest();
+    else resetKnob(true);
+  };
+  knob.addEventListener('pointerup', end);
+  knob.addEventListener('pointercancel', () => { drag = null; resetKnob(true); });
+  // teclado (no hay teclado en un bolsillo): Enter desbloquea
+  knob.addEventListener('click', (e) => { if (e.detail === 0) exitRest(); });
+  // el resto de la pantalla bloqueada no responde a toques
+  $('#rest').addEventListener('click', (e) => e.stopPropagation());
+}
 for (const ev of ['pointerdown', 'keydown', 'wheel']) {
   document.addEventListener(ev, () => { if (!restOn) lastTouch = performance.now(); }, { passive: true, capture: true });
 }
@@ -518,6 +561,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (recorder.state === 'recording') {
     keepAwake(true);
+    enterRest();
     lastMoveAt = performance.now(); // la pausa automática espera al primer punto nuevo
     if (hidden && performance.now() - hidden.at > 20000) hidden.back = performance.now();
     else hidden = null;
@@ -527,6 +571,7 @@ document.addEventListener('visibilitychange', () => {
 // Llamada con cada punto nuevo: resuelve el hueco de la pantalla apagada.
 function resolveHidden(point) {
   if (!hidden || !hidden.back) return;
+  if (point.acc != null && point.acc > 30) return; // espera un punto preciso para decidir
   const gap = hidden;
   hidden = null;
   const offMin = Math.round((gap.back - gap.at) / 60000);
@@ -539,7 +584,7 @@ function resolveHidden(point) {
     activeMs = gap.activeMs + (performance.now() - gap.at);
     activeSince = performance.now();
     setAutoPaused(false);
-    toast(`${what} ${offMin || 1} min. Se sumó ese tramo en línea recta; usa Descanso para grabar la ruta exacta.`, 6000);
+    toast(`${what} ${offMin || 1} min. Se sumó ese tramo en línea recta; con la pantalla encendida y Bloquear se graba la ruta exacta.`, 6000);
   } else {
     point.seg = true; // estuviste detenido: el hueco no cuenta como entrenamiento
     activeMs = gap.activeMs;
@@ -800,6 +845,7 @@ function recoverDraft({ auto = false } = {}) {
     const awayMs = Math.max(0, Date.now() - (d.savedAt || Date.now()));
     hidden = { at: performance.now() - awayMs, activeMs: d.activeMs || 0, last: d.points[d.points.length - 1], back: performance.now(), closed: true };
     toast(auto ? 'Recuperé tu ride y sigo grabando.' : 'Ride recuperado: sigo grabando.', 4500);
+    enterRest();
     speak('Ride recuperado. Sigo grabando.');
     return;
   }

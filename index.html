@@ -674,7 +674,14 @@
     #btn-rest { grid-column: 3; justify-self: start; background: rgba(255, 255, 255, 0.05); border-color: var(--line-2); color: var(--ink-2); }
     .rest-tip { display: none; margin: 6px auto 0; max-width: 360px; text-align: center; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
     body[data-state="recording"] .rest-tip { display: block; }
-    .rest { position: fixed; inset: 0; z-index: 7; background: #000; color: #5d6b2a; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; -webkit-user-select: none; }
+    .rest { position: fixed; inset: 0; z-index: 7; background: #000; color: #5d6b2a; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; }
+    /* desbloqueo deslizando: un roce en el bolsillo no alcanza para recorrer toda la barra */
+    .slide { position: absolute; left: 50%; bottom: calc(34px + var(--safe-b)); width: min(320px, 84vw); height: 62px; transform: translateX(-50%); border-radius: 999px; background: #0d0f0a; border: 1px solid #23281a; }
+    .slide-text { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 40px; font-size: 13.5px; font-weight: 650; letter-spacing: 0.04em; color: #4b5530; pointer-events: none; }
+    .slide-knob { position: absolute; left: 5px; top: 5px; z-index: 1; width: 52px; height: 52px; border-radius: 50%; background: #2c3315; display: grid; place-items: center; touch-action: none; }
+    .slide-knob svg { width: 24px; height: 24px; fill: none; stroke: #b9d44a; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .slide-knob.back { transition: transform 0.3s var(--ease); }
+    .rest-hint.warn { color: #8a5a2a; }
     .rest[hidden] { display: none; }
     .rest-inner { width: min(360px, 88vw); transition: transform 2s ease; font-variant-numeric: tabular-nums; }
     .rest-top { display: flex; justify-content: space-between; font-family: var(--font-display); font-size: 15px; letter-spacing: 0.16em; text-transform: uppercase; color: #3f4720; }
@@ -811,6 +818,8 @@
       z-index: 9; text-align: center;
     }
     #toast.on { opacity: 1; transform: translate(-50%, 0); }
+    html, body { overscroll-behavior: none; }
+    button, .cta, .ghost { touch-action: manipulation; }
     /* grabando, los avisos salen arriba para no tapar Pausar ni Finalizar */
     body[data-state="recording"] #toast, body[data-state="paused"] #toast { bottom: auto; top: calc(78px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -12px); }
     body[data-state="recording"] #toast.on, body[data-state="paused"] #toast.on { transform: translate(-50%, 0); }
@@ -965,9 +974,9 @@
           <svg class="fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>
           <span id="start-label">Iniciar</span>
         </button>
-        <button class="ghost rest-btn" id="btn-rest" type="button" hidden aria-label="Pantalla en descanso">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
-          <span>Descanso</span>
+        <button class="ghost rest-btn" id="btn-rest" type="button" hidden aria-label="Bloquear para el bolsillo">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0"/></svg>
+          <span>Bloquear</span>
         </button>
         <button class="cta" id="btn-pause" type="button" hidden aria-label="Pausar entrenamiento">
           <svg class="fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2"/></svg>
@@ -978,7 +987,7 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
         Compartir mi ubicación
       </button>
-      <p class="rest-tip" id="rest-tip">Guarda el teléfono con <b>Descanso</b>: la pantalla queda negra y casi no gasta batería, y el GPS sigue grabando. Si bloqueas el teléfono, el navegador deja de recibir el GPS.</p>
+      <p class="rest-tip" id="rest-tip">Para el bolsillo usa <b>Bloquear</b>: la pantalla queda negra, los roces no tocan nada y el GPS sigue grabando. Se bloquea sola a los 20 s. No uses el botón lateral del teléfono: con la pantalla apagada el navegador deja de recibir el GPS.</p>
       <p class="pause-hint" id="pause-hint">En pausa: el tiempo de entrenamiento no corre. Pulsa <b>Reanudar</b> para seguir o <b>Finalizar</b> para guardar.</p>
 
       <div class="weight">
@@ -1208,7 +1217,7 @@
     </div>
   </section>
 
-  <div class="rest" id="rest" hidden role="button" tabindex="0" aria-label="Pantalla en descanso. Toca para volver.">
+  <div class="rest" id="rest" hidden role="dialog" aria-modal="true" aria-label="Pantalla bloqueada para el bolsillo">
     <div class="rest-inner" id="rest-inner">
       <div class="rest-top"><span id="rest-state">Entrenando</span><span id="rest-clock"></span></div>
       <div class="rest-km"><b id="rest-km">0,00</b><span>km</span></div>
@@ -1218,7 +1227,13 @@
         <div><b id="rest-avg">0,0</b><span>promedio</span></div>
       </div>
       <p class="rest-next" id="rest-next"></p>
-      <p class="rest-hint">Pantalla en descanso · GPS grabando · toca para volver</p>
+      <p class="rest-hint" id="rest-hint">Bloqueada para el bolsillo · GPS grabando</p>
+    </div>
+    <div class="slide" id="rest-slide">
+      <button class="slide-knob" id="rest-knob" type="button" aria-label="Desbloquear: desliza a la derecha o pulsa Enter">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0"/></svg>
+      </button>
+      <span class="slide-text">Desliza para desbloquear</span>
     </div>
   </div>
   <div class="split-pop" id="split-pop" hidden role="status" aria-live="assertive">

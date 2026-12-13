@@ -194,3 +194,19 @@ test('calorías escalan con el peso y no cuentan tiempo detenido', () => {
   const stopped = Array.from({ length: 5 }, (_, i) => ({ ...pt(0), t: T0 + i * 60000 }));
   assert.equal(computeMetrics(stopped).kcal, 0);
 });
+
+test('hueco largo sin GPS: si seguiste pedaleando, la distancia cuenta; si no, es pausa', () => {
+  const line = (n, from, t0, stepM, stepS) => Array.from({ length: n }, (_, i) => ({ lat: from + (i * stepM) / 111195, lon: -70.6, t: t0 + i * stepS * 1000, acc: 5 }));
+  // 1 km, luego 10 min sin puntos en los que avanzas 3,5 km (21 km/h), luego 1 km más
+  const a = line(101, -33.5, 0, 10, 1.5);
+  const lastA = a[a.length - 1];
+  const b = line(101, lastA.lat + 3500 / 111195, lastA.t + 600000, 10, 1.5);
+  const m = computeMetrics([...a, ...b]);
+  assert.ok(Math.abs(m.distanceM - 5500) < 30, `distancia ${m.distanceM}`);
+  assert.ok(m.movingMs > 600000, 'el hueco cuenta como tiempo en movimiento');
+  // mismo hueco, pero solo avanzaste 300 m en 10 min: fue una detención
+  const c = line(101, lastA.lat + 300 / 111195, lastA.t + 600000, 10, 1.5);
+  const m2 = computeMetrics([...a, ...c]);
+  assert.ok(Math.abs(m2.distanceM - 2000) < 30, `distancia ${m2.distanceM}`);
+  assert.ok(m2.pausedMs >= 600000);
+});

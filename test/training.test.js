@@ -150,7 +150,7 @@ test('pantalla apagada pedaleando: el hueco cuenta en línea recta aunque sea la
   const m = computeMetrics([...a, jump]);
   assert.ok(Math.abs(m.distanceM - 6333) < 120, `distancia ${m.distanceM}`);
   assert.ok(Math.abs(m.avgKmh - 20) < 0.6, `promedio ${m.avgKmh}`);
-  // sin la marca, un hueco de 10 min se toma como pausa
+  // sin la marca también cuenta: avanzar 3,3 km en 10 min es pedalear, no una pausa
   const sin = computeMetrics([...a, { ...jump, gap: undefined }]);
-  assert.ok(sin.distanceM < 3100);
+  assert.ok(Math.abs(sin.distanceM - 6333) < 120, `sin marca ${sin.distanceM}`);
 });

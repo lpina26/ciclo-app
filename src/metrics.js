@@ -5,7 +5,8 @@ const EARTH_RADIUS_M = 6371000;
 
 export const MIN_STEP_M = 2;              // saltos menores son ruido de GPS
 export const MAX_ACCURACY_M = 30;         // puntos con peor precisión se descartan
-export const MAX_GAP_S = 300;             // un hueco mayor sin puntos se trata como pausa
+export const MAX_GAP_S = 300;             // un hueco mayor sin puntos se trata como pausa...
+export const GAP_RIDE_KMH = 8;            // ...salvo que entre ambos extremos hayas avanzado a ritmo de pedaleo
 export const STILL_S = 10;                // sin avanzar más que esto, se considera detenido
 export const MOVING_KMH = 1.5;            // por debajo de esto no cuenta como movimiento
 export const CLIMB_THRESHOLD_M = 3;       // histéresis de altitud
@@ -165,7 +166,14 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
     }
 
     // Pausa del usuario (o del reloj): se retoma desde aquí sin sumar el trayecto ni el tiempo detenido.
-    if (p.seg || (!p.gap && (p.t - prev.t) / 1000 > MAX_GAP_S)) {
+    // Un hueco largo sin puntos (pantalla bloqueada, GPS cortado) es pausa solo si no avanzaste:
+    // si entre ambos extremos hay distancia a ritmo de pedaleo, se cuenta en línea recta.
+    const gapS = (p.t - prev.t) / 1000;
+    const rodeGap = !p.seg && gapS > MAX_GAP_S && (() => {
+      const kmh = (haversine(prev, p) / gapS) * 3.6;
+      return kmh >= GAP_RIDE_KMH && kmh <= MAX_PLAUSIBLE_KMH * 0.6;
+    })();
+    if (p.seg || (!p.gap && !rodeGap && gapS > MAX_GAP_S)) {
       if (p.t > prev.t) result.pausedMs += p.t - prev.t;
       prev = p;
       lastGoodT = p.t;
