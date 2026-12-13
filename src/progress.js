@@ -1,0 +1,139 @@
+// Progreso: totales por semana, racha, récords personales y récords nuevos. Funciones puras.
+import { haversine, MOVING_KMH, MAX_GAP_S } from './metrics.js';
+
+const WEEK_MS = 7 * 24 * 3600000;
+
+/** Lunes 00:00 (hora local) de la semana de t. */
+export function weekStart(t) {
+  const d = new Date(t);
+  const dow = (d.getDay() + 6) % 7; // lunes = 0
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - dow);
+  return d.getTime();
+}
+
+const val = (r) => {
+  const m = r.metrics || {};
+  return {
+    km: (m.distanceM || 0) / 1000,
+    movingMs: m.movingMs || 0,
+    climbM: m.climbM || 0,
+    kcal: m.kcal || 0,
+    avgKmh: m.avgKmh || 0,
+  };
+};
+
+/** Totales de las últimas `weeks` semanas, de la más antigua a la actual. */
+export function weeklyTotals(rides, { now = Date.now(), weeks = 12 } = {}) {
+  const cur = weekStart(now);
+  const out = [];
+  for (let i = weeks - 1; i >= 0; i--) {
+    const start = weekStart(cur - i * WEEK_MS + 3 * 3600000); // +3 h salva el cambio de horario
+    out.push({ start, km: 0, movingMs: 0, climbM: 0, kcal: 0, rides: 0 });
+  }
+  const idx = new Map(out.map((w, i) => [w.start, i]));
+  for (const r of rides) {
+    const i = idx.get(weekStart(r.startedAt));
+    if (i == null) continue;
+    const v = val(r);
+    const w = out[i];
+    w.km += v.km;
+    w.movingMs += v.movingMs;
+    w.climbM += v.climbM;
+    w.kcal += v.kcal;
+    w.rides += 1;
+  }
+  return out;
+}
+
+/** Semanas seguidas con al menos un ride (la actual cuenta si ya tiene uno; si no, desde la anterior). */
+export function streakWeeks(rides, { now = Date.now() } = {}) {
+  const weeks = new Set(rides.map((r) => weekStart(r.startedAt)));
+  let w = weekStart(now);
+  if (!weeks.has(w)) w = weekStart(w - WEEK_MS + 3 * 3600000);
+  let n = 0;
+  while (weeks.has(w)) {
+    n += 1;
+    w = weekStart(w - WEEK_MS + 3 * 3600000);
+  }
+  return n;
+}
+
+/**
+ * Los 5 km (o distM) más rápidos dentro de un ride, en tiempo de movimiento: no cuentan pausas ni detenciones.
+ * Devuelve {ms, kmh, fromKm} o null si el ride es más corto.
+ */
+export function fastestWindow(points, distM = 5000) {
+  if (!points || points.length < 2) return null;
+  const cum = [0];
+  const mov = [0];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dt = (b.t - a.t) / 1000;
+    const pause = b.seg || (!b.gap && dt > MAX_GAP_S) || !(dt > 0);
+    const d = pause ? 0 : haversine(a, b);
+    const moving = !pause && (d / dt) * 3.6 >= MOVING_KMH;
+    cum.push(cum[i - 1] + d);
+    mov.push(mov[i - 1] + (moving ? dt * 1000 : 0));
+  }
+  if (cum[cum.length - 1] < distM) return null;
+  let best = null;
+  let i = 0;
+  for (let j = 1; j < cum.length; j++) {
+    while (i + 1 < j && cum[j] - cum[i + 1] >= distM) i++;
+    const d = cum[j] - cum[i];
+    if (d < distM) continue;
+    const ms = ((mov[j] - mov[i]) * distM) / d;
+    if (ms > 0 && (!best || ms < best.ms)) best = { ms, fromKm: cum[i] / 1000 };
+  }
+  if (!best) return null;
+  return { ...best, kmh: distM / 1000 / (best.ms / 3600000) };
+}
+
+export const RECORDS = {
+  distance: { label: 'Ride más largo', better: (a, b) => a > b },
+  time: { label: 'Más tiempo pedaleando', better: (a, b) => a > b },
+  climb: { label: 'Más subida', better: (a, b) => a > b },
+  speed: { label: 'Mejor promedio (10 km o más)', better: (a, b) => a > b },
+  best5k: { label: '5 km más rápidos', better: (a, b) => a < b },
+};
+
+function recordValues(r, best5k) {
+  const v = val(r);
+  const out = { distance: v.km, time: v.movingMs, climb: v.climbM };
+  if (v.km >= 10 && v.avgKmh > 0) out.speed = v.avgKmh;
+  const f = best5k ? best5k(r) : null;
+  if (f) out.best5k = f.ms;
+  return out;
+}
+
+/**
+ * Récords personales: {tipo: {value, rideId, startedAt}}.
+ * best5k(ride) → resultado de fastestWindow (la app lo memoriza por ride).
+ */
+export function personalRecords(rides, { best5k } = {}) {
+  const rec = {};
+  for (const r of rides) {
+    const vals = recordValues(r, best5k);
+    for (const [k, v] of Object.entries(vals)) {
+      if (!(v > 0)) continue;
+      if (!rec[k] || RECORDS[k].better(v, rec[k].value)) rec[k] = { value: v, rideId: r.id, startedAt: r.startedAt };
+    }
+  }
+  return rec;
+}
+
+/** Récords que este ride supera frente a los demás (necesita al menos un ride previo para comparar). */
+export function newRecords(ride, rides, { best5k } = {}) {
+  const others = rides.filter((r) => r.id !== ride.id);
+  if (!others.length) return [];
+  const prev = personalRecords(others, { best5k });
+  const mine = recordValues(ride, best5k);
+  const out = [];
+  for (const [k, v] of Object.entries(mine)) {
+    if (!(v > 0)) continue;
+    if (!prev[k] || RECORDS[k].better(v, prev[k].value)) out.push({ type: k, label: RECORDS[k].label, value: v, previous: prev[k]?.value ?? null });
+  }
+  return out;
+}

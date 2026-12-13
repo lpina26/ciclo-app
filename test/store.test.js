@@ -71,3 +71,59 @@ test('un borrador sin lista de puntos se ignora', () => {
   mem.set('ciclo:draft', JSON.stringify({ startedAt: 5 }));
   assert.equal(store.loadDraft(), null);
 });
+
+// Backend en memoria con la misma forma que el de IndexedDB
+function memBackend(seed = []) {
+  const m = new Map(seed.map((r) => [r.id, r]));
+  return {
+    m,
+    getAll: async () => [...m.values()],
+    put: async (r) => { m.set(r.id, r); },
+    putMany: async (list) => { for (const r of list) m.set(r.id, r); },
+    remove: async (id) => { m.delete(id); },
+  };
+}
+
+test('IndexedDB: migra los rides antiguos de localStorage y libera el espacio', async () => {
+  store.saveRide(ride('viejo', 1000));
+  const b = memBackend([ride('ya', 2000)]);
+  assert.equal(await store.initStore({ using: b }), 'idb');
+  assert.deepEqual(store.listRides().map((r) => r.id), ['ya', 'viejo']);
+  assert.ok(b.m.has('viejo'));
+  assert.equal(mem.get('ciclo:rides'), undefined);
+  store.resetStore();
+});
+
+test('IndexedDB: guarda y borra sin límite de 60 rides', async () => {
+  const b = memBackend();
+  await store.initStore({ using: b });
+  for (let i = 0; i < 80; i++) store.saveRide(ride(`r${i}`, i));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.listRides().length, 80);
+  assert.equal(b.m.size, 80);
+  store.deleteRide('r5');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.getRide('r5'), null);
+  assert.equal(b.m.has('r5'), false);
+  store.resetStore();
+});
+
+test('sin IndexedDB disponible se sigue usando localStorage', async () => {
+  const roto = { getAll: async () => { throw new Error('bloqueado'); } };
+  assert.equal(await store.initStore({ using: roto }), 'local');
+  store.saveRide(ride('a', 1));
+  assert.equal(store.listRides().length, 1);
+});
+
+test('respaldo: exporta y restaura sin duplicar', () => {
+  store.saveRide({ ...ride('a', 1), points: [{ lat: 0, lon: 0, t: 1 }] });
+  const data = store.backupData({ weightKg: 70 });
+  assert.equal(data.app, 'rodada');
+  assert.equal(data.rides.length, 1);
+  mem.clear();
+  const extra = { ...ride('b', 2) };
+  const res = store.restoreBackup({ ...JSON.parse(JSON.stringify(data)), rides: [...data.rides, extra, { id: 3 }] });
+  assert.deepEqual(res, { added: 2, skipped: 0, invalid: 1 });
+  assert.deepEqual(store.restoreBackup(data), { added: 0, skipped: 1, invalid: 0 });
+  assert.throws(() => store.restoreBackup({ rides: [] }), /respaldo de Rodada/);
+});

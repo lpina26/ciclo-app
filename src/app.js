@@ -6,6 +6,7 @@ import { LEVELS } from './workshop.js';
 import { renderRideVideo, FORMATS } from './studio.js';
 import { buildTimeline } from './cinema.js';
 import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
+import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS } from './progress.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
@@ -16,6 +17,7 @@ import { Recorder } from './recorder.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
+  initStore, onStoreError, backupData, restoreBackup,
 } from './store.js';
 import { createMap } from './map.js';
 import { shareCardBlob, shareFileName } from './share.js';
@@ -694,7 +696,8 @@ function stopRide() {
   els.coach.hidden = true;
   if (saveRide(ride)) {
     clearDraft();
-    toast('Ride guardado');
+    const recs = celebrateRecords(ride);
+    if (!recs.length) toast('Ride guardado');
     renderRides();
     openRide(ride.id);
   } else {
@@ -968,6 +971,8 @@ function discardDraft() {
 // --- historial ---------------------------------------------------------------
 function renderRides() {
   const rides = listRides();
+  renderProgress(rides);
+  renderBackupInfo(rides);
   els.rides.innerHTML = '';
   els.ridesEmpty.hidden = rides.length > 0;
   for (const r of rides) {
@@ -992,6 +997,185 @@ function renderRides() {
 }
 
 const fmtDist = (m) => (m >= 1000 ? `${fmtKm(m)} km` : `${Math.round(m)} m`);
+
+// ---------- Progreso: semana, racha, gráfico de 12 semanas y récords ----------
+const TROPHY = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/></svg>';
+const FLAME = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4 0-6.5-2.6-6.5-6 0-3.5 2.6-5.2 3.6-8.5 2.2 1.6 3 3.6 3 5.3 1-.8 1.6-2 1.8-3.4 2.4 1.8 4.6 4.1 4.6 6.9 0 3.3-2.5 5.7-6.5 5.7z"/></svg>';
+
+// Los 5 km más rápidos de cada ride, calculados una vez por ride.
+const best5kMemo = new Map();
+function best5k(r) {
+  const key = `${r.id}:${r.points.length}`;
+  if (!best5kMemo.has(key)) best5kMemo.set(key, fastestWindow(r.points));
+  return best5kMemo.get(key);
+}
+
+const fmtDate = (t) => new Date(t).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
+
+function fmtRecord(type, v) {
+  if (type === 'distance') return `${fmtKm(v * 1000)} km`;
+  if (type === 'time') return formatDuration(v);
+  if (type === 'climb') return `+${Math.round(v).toLocaleString('es-CL')} m`;
+  if (type === 'speed') return `${fmtNum(v)} km/h`;
+  if (type === 'best5k') return clockText(v);
+  return String(v);
+}
+
+// Al guardar un ride: récords nuevos con aviso, voz y vibración. Se guardan en el ride.
+function celebrateRecords(ride) {
+  const recs = newRecords(ride, listRides(), { best5k });
+  if (!recs.length) return [];
+  ride.records = recs.map((r) => r.type);
+  saveRide(ride);
+  const first = recs[0];
+  toast(`¡Récord personal! ${recs.map((r) => `${r.label}: ${fmtRecord(r.type, r.value)}`).join(' · ')}`, 7000);
+  speak(`Nuevo récord personal: ${first.label.toLowerCase()}, ${fmtRecord(first.type, first.value).replace('km/h', 'kilómetros por hora').replace(/ km$/, ' kilómetros')}.`);
+  navigator.vibrate?.([80, 60, 80, 60, 200]);
+  return recs;
+}
+
+function renderProgress(rides) {
+  const root = $('#progress');
+  if (!rides.length) {
+    root.hidden = true;
+    return;
+  }
+  root.hidden = false;
+  const weeks = weeklyTotals(rides, { weeks: 12 });
+  const cur = weeks[weeks.length - 1];
+  const prev = weeks[weeks.length - 2];
+  const streak = streakWeeks(rides);
+  const diff = cur.km - prev.km;
+  const deltaHtml = prev.km > 0 || cur.km > 0
+    ? `<p class="pg-delta">${diff >= 0 ? `<span class="up">▲ ${fmtNum(diff)} km</span>` : `<span class="down">▼ ${fmtNum(-diff)} km</span>`} frente a la semana pasada (${fmtNum(prev.km)} km)</p>`
+    : '';
+
+  // Gráfico de barras: una serie y un color; la semana actual en color pleno, el resto atenuado.
+  const W = 320, H = 118, top = 16, bottom = 18, gap = 2;
+  const max = Math.max(...weeks.map((w) => w.km), 1);
+  const nice = max <= 20 ? Math.ceil(max / 5) * 5 : max <= 100 ? Math.ceil(max / 20) * 20 : Math.ceil(max / 50) * 50;
+  const bw = (W - gap * (weeks.length - 1)) / weeks.length;
+  const y = (km) => top + (H - top - bottom) * (1 - km / nice);
+  const base = H - bottom;
+  const maxI = weeks.reduce((bi, w, i) => (w.km > weeks[bi].km ? i : bi), 0);
+  const bars = weeks.map((w, i) => {
+    const x = i * (bw + gap);
+    const h = Math.max(0, base - y(w.km));
+    const r = Math.min(4, h / 2, bw / 2);
+    // extremo redondeado arriba, base recta sobre el eje
+    const d = h > 0
+      ? `M${x},${base}V${base - h + r}Q${x},${base - h} ${x + r},${base - h}H${x + bw - r}Q${x + bw},${base - h} ${x + bw},${base - h + r}V${base}Z`
+      : '';
+    const isCur = i === weeks.length - 1;
+    const label = (isCur || i === maxI) && w.km > 0
+      ? `<text class="val" x="${x + bw / 2}" y="${base - h - 4}" text-anchor="middle">${fmtNum(w.km)}</text>` : '';
+    const d0 = new Date(w.start);
+    const tick = i === 0 || d0.getDate() <= 7
+      ? `<text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${d0.toLocaleDateString('es-CL', { month: 'short' }).replace('.', '')}</text>` : '';
+    return `<rect class="hit" data-i="${i}" x="${x - gap / 2}" y="0" width="${bw + gap}" height="${H}"/><path class="bar${isCur ? ' cur' : ''}" data-i="${i}" d="${d}"/>${label}${tick}`;
+  }).join('');
+  const grid = `<line class="grid" x1="0" x2="${W}" y1="${y(nice)}" y2="${y(nice)}"/><text x="${W}" y="${y(nice) - 3}" text-anchor="end">${nice} km</text>`;
+  const table = `<table class="sr-only"><caption>Kilómetros por semana</caption><tr><th>Semana del</th><th>km</th><th>rides</th></tr>${weeks.map((w) => `<tr><td>${fmtDate(w.start)}</td><td>${fmtNum(w.km)}</td><td>${w.rides}</td></tr>`).join('')}</table>`;
+
+  const rec = personalRecords(rides, { best5k });
+  const recHtml = Object.keys(RECORDS).filter((k) => rec[k]).map((k) => `
+    <button class="pg-rec" type="button" data-ride="${rec[k].rideId}">
+      <small>${TROPHY}${RECORDS[k].label}</small>
+      <b>${fmtRecord(k, rec[k].value)}</b>
+      <span>${fmtDate(rec[k].startedAt)}</span>
+    </button>`).join('');
+
+  root.innerHTML = `
+    <div class="pg-head"><h2 id="progress-h">Tu progreso</h2>${streak ? `<span class="pg-streak">${FLAME}${streak} ${streak === 1 ? 'semana' : 'semanas'} seguidas</span>` : ''}</div>
+    <div class="pg-week">
+      <div><b>${fmtNum(cur.km)}</b><span>km esta semana</span></div>
+      <div><b>${cur.rides}</b><span>${cur.rides === 1 ? 'ride' : 'rides'}</span></div>
+      <div><b>${Math.floor(cur.movingMs / 3600000)}:${String(Math.floor((cur.movingMs % 3600000) / 60000)).padStart(2, '0')}</b><span>horas pedaleando</span></div>
+      <div><b>${Math.round(cur.kcal).toLocaleString('es-CL')}</b><span>kcal</span></div>
+    </div>
+    ${deltaHtml}
+    <div class="pg-chart">
+      <div class="pg-chart-h"><span>Km por semana · últimas 12</span><span>${fmtNum(weeks.reduce((a, w) => a + w.km, 0))} km en total</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kilómetros por semana en las últimas 12 semanas">${grid}${bars}<line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/></svg>
+      <div class="pg-tip" id="pg-tip" hidden></div>
+      ${table}
+    </div>
+    ${recHtml ? `<div class="sec-h">Récords personales</div><div class="pg-recs">${recHtml}</div>` : ''}`;
+
+  // Tooltip por barra, con hover o toque. El área sensible es la columna entera, no solo la barra.
+  const svg = root.querySelector('svg');
+  const tip = root.querySelector('#pg-tip');
+  const chart = root.querySelector('.pg-chart');
+  const show = (i) => {
+    const w = weeks[i];
+    root.querySelectorAll('.bar').forEach((b) => b.classList.toggle('on', b.dataset.i === String(i)));
+    const r = svg.getBoundingClientRect();
+    const c = chart.getBoundingClientRect();
+    const x = r.left - c.left + ((i * (bw + gap) + bw / 2) / W) * r.width;
+    const yy = r.top - c.top + (y(w.km) / H) * r.height - 6;
+    tip.innerHTML = `<b>${fmtNum(w.km)} km</b> <span>· semana del ${fmtDate(w.start)}</span><br><span>${w.rides} ${w.rides === 1 ? 'ride' : 'rides'} · ${formatDuration(w.movingMs)} · +${Math.round(w.climbM)} m</span>`;
+    tip.style.left = `${Math.min(Math.max(x, 100), c.width - 100)}px`;
+    tip.style.top = `${Math.max(yy, 46)}px`;
+    tip.hidden = false;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    root.querySelectorAll('.bar.on').forEach((b) => b.classList.remove('on'));
+  };
+  root.querySelectorAll('.hit').forEach((h) => {
+    h.addEventListener('pointerenter', () => show(Number(h.dataset.i)));
+    h.addEventListener('click', () => show(Number(h.dataset.i)));
+  });
+  svg.addEventListener('pointerleave', hide);
+  root.querySelectorAll('.pg-rec').forEach((b) => b.addEventListener('click', () => openRide(b.dataset.ride)));
+}
+
+// ---------- Respaldo: descargar y restaurar ----------
+function renderBackupInfo(rides) {
+  const bytes = new Blob([JSON.stringify(rides)]).size;
+  const mb = bytes / 1048576;
+  $('#backup-info').textContent = rides.length
+    ? `${rides.length} ${rides.length === 1 ? 'ride' : 'rides'} · ${mb < 0.1 ? 'menos de 0,1' : fmtNum(mb)} MB en este teléfono. Descarga un respaldo y guárdalo en Drive o iCloud.`
+    : 'Tus rides se guardan en este teléfono. Restaura un respaldo si cambiaste de equipo.';
+}
+
+async function downloadBackup() {
+  const data = backupData({ weightKg, goal });
+  const name = `rodada-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'Respaldo de Rodada' });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+    }
+  }
+  downloadBlob(blob, name);
+  toast(`Respaldo descargado: ${data.rides.length} rides`);
+}
+
+async function restoreFromFile(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    const res = restoreBackup(data);
+    renderRides();
+    const parts = [`${res.added} ${res.added === 1 ? 'ride restaurado' : 'rides restaurados'}`];
+    if (res.skipped) parts.push(`${res.skipped} ya estaban`);
+    if (res.invalid) parts.push(`${res.invalid} no válidos`);
+    toast(parts.join(' · '), 5000);
+  } catch (e) {
+    toast(e.message === 'No es un respaldo de Rodada.' ? e.message : 'No se pudo leer el respaldo', 4500);
+  }
+}
+
+$('#backup-save').addEventListener('click', downloadBackup);
+$('#backup-input').addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (f) restoreFromFile(f);
+});
 
 // Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
 function fiveKmHtml(ride, m) {
@@ -1334,6 +1518,9 @@ function openRide(id) {
   openId = id;
   const m = rideMetrics(ride, { weightKg });
   const xMoving = m.extra?.movingMs || 0;
+  const recEl = $('#detail-records');
+  recEl.hidden = !ride.records?.length;
+  if (ride.records?.length) recEl.innerHTML = ride.records.map((r) => `<span>${TROPHY}Récord: ${RECORDS[r]?.label || r}</span>`).join('');
   const extraEl = $('#detail-extra');
   extraEl.hidden = !m.extra;
   if (m.extra) extraEl.textContent = `Incluye ${fmtKm(m.extra.distanceM)} km completados a mano`;
@@ -1566,6 +1753,10 @@ els.grip.addEventListener('click', () => {
 
 setControls('idle');
 setStatus('idle', 'Listo');
+onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio disponible', 5000));
+await initStore();
+// pide al navegador no borrar los datos de Rodada aunque falte espacio
+navigator.storage?.persist?.().catch(() => {});
 renderRides();
 showRecover();
 

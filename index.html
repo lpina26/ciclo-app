@@ -398,6 +398,50 @@
     body.picking #map { cursor: crosshair; }
     .extra-badge { display: inline-block; margin: 6px 0 0; padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--amber); background: rgba(255, 181, 71, 0.1); border: 1px solid rgba(255, 181, 71, 0.3); }
     .five-row.manual { border-style: dashed; border-color: rgba(255, 181, 71, 0.35); }
+    .progress { margin: 0 0 22px; }
+    .progress[hidden] { display: none; }
+    .pg-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+    .pg-head h2 { margin: 0; font-family: var(--font-display); font-size: 14px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-2); }
+    .pg-streak { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--volt); }
+    .pg-streak .ico { width: 15px; height: 15px; }
+    .pg-week { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .pg-week div { padding: 11px 10px 10px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); display: grid; gap: 3px; }
+    .pg-week b { font-family: var(--font-display); font-size: 24px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .pg-week span { font-size: 11px; color: var(--ink-3); }
+    .pg-delta { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-2); }
+    .pg-delta .up { color: var(--volt); font-weight: 650; }
+    .pg-delta .down { color: var(--ink-2); font-weight: 650; }
+    .pg-chart { position: relative; margin: 14px 0 0; padding: 12px 12px 6px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+    .pg-chart-h { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); margin-bottom: 6px; }
+    .pg-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .pg-chart .bar { fill: var(--volt); opacity: 0.42; transition: opacity 0.15s; }
+    .pg-chart .bar.cur { opacity: 1; }
+    .pg-chart .hit { fill: transparent; cursor: pointer; }
+    .pg-chart .hit:hover + .bar, .pg-chart .bar.on { opacity: 0.85; }
+    .pg-chart .bar.cur.on { opacity: 1; }
+    .pg-chart .base { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; }
+    .pg-chart .grid { stroke: rgba(255, 255, 255, 0.06); stroke-width: 1; stroke-dasharray: 2 4; }
+    .pg-chart text { fill: var(--ink-3); font: 500 10px var(--font); }
+    .pg-chart text.val { fill: var(--ink); font-weight: 650; }
+    .pg-tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -100%); padding: 8px 10px; border-radius: 10px; background: #0b0e10; border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 12px; line-height: 1.4; white-space: nowrap; color: var(--ink); }
+    .pg-tip[hidden] { display: none; }
+    .pg-tip span { color: var(--ink-3); }
+    .pg-recs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; }
+    .pg-rec { text-align: left; padding: 11px 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); display: grid; gap: 3px; color: var(--ink); }
+    .pg-rec:hover { border-color: var(--line-2); }
+    .pg-rec small { font-size: 11px; color: var(--ink-3); display: flex; align-items: center; gap: 5px; }
+    .pg-rec small .ico { width: 13px; height: 13px; color: var(--amber); }
+    .pg-rec b { font-family: var(--font-display); font-size: 22px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .pg-rec span { font-size: 11px; color: var(--ink-3); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    .backup { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); }
+    .backup-info { display: grid; gap: 2px; font-size: 12.5px; color: var(--ink-3); }
+    .backup-info b { font-size: 13px; color: var(--ink-2); }
+    .backup-actions { display: flex; gap: 8px; }
+    .backup-actions .btn { height: 38px; padding: 0 12px; font-size: 13px; cursor: pointer; }
+    .rec-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+    .rec-badges span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #1d1200; background: linear-gradient(135deg, #ffe3a6, var(--amber)); }
+    .rec-badges .ico { width: 13px; height: 13px; }
     .split-pop { position: fixed; z-index: 8; left: 50%; top: calc(var(--safe-t) + 70px); width: min(440px, calc(100% - 24px)); transform: translateX(-50%); padding: 18px 20px 16px; border-radius: 26px; background: linear-gradient(165deg, rgba(30, 40, 12, 0.94), rgba(10, 13, 15, 0.95) 55%); border: 1px solid rgba(212, 255, 60, 0.35); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 60px rgba(212, 255, 60, 0.12); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: sp-in 0.6s var(--ease); overflow: hidden; }
     .split-pop[hidden] { display: none; }
     @keyframes sp-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.96); } to { opacity: 1; transform: translateX(-50%); } }
@@ -506,6 +550,7 @@
         <h3 id="detail-name"></h3>
         <p class="detail-meta" id="detail-meta"></p>
         <span class="extra-badge" id="detail-extra" hidden></span>
+        <div class="rec-badges" id="detail-records" hidden></div>
       </div>
       <button class="icon-btn" id="detail-close" type="button" aria-label="Cerrar detalle">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -647,6 +692,7 @@
       </div>
 
       <div class="rides-wrap">
+        <section class="progress" id="progress" hidden aria-labelledby="progress-h"></section>
         <div class="rides-head">
           <h2>Historial</h2>
           <label class="import">
@@ -658,6 +704,20 @@
         <p class="note import-help">Importa desde tu reloj o ciclocomputador en GPX, TCX o FIT: Garmin, Apple Watch (vía Salud o HealthFit), Wear OS, Samsung, Coros, Polar, Suunto y Wahoo.</p>
         <ul id="rides"></ul>
         <p class="empty" id="rides-empty">Aún no tienes rides. Pulsa Iniciar para grabar el primero.</p>
+        <div class="backup" id="backup">
+          <div class="backup-info"><b>Respaldo</b><span id="backup-info">Tus rides se guardan en este teléfono.</span></div>
+          <div class="backup-actions">
+            <button class="btn" id="backup-save" type="button">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>
+              Descargar
+            </button>
+            <label class="btn" for="backup-input">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0l-4 4m4-4l4 4M5 19h14"/></svg>
+              Restaurar
+            </label>
+            <input type="file" id="backup-input" accept=".json,application/json" hidden>
+          </div>
+        </div>
         <div id="workshop" class="workshop"></div>
       </div>
     </div>
