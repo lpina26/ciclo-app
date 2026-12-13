@@ -2875,14 +2875,15 @@ function splitsHtml(points) {
   const best = paces.length ? Math.min(...paces) : 1;
   const rows = splits.map((s) => {
     const w = s.paceMinPerKm ? Math.max(12, Math.min(100, (best / s.paceMinPerKm) * 100)) : 0;
-    return `<div class="split">
+    return `<div class="split${s.estimated ? ' est' : ''}"${s.estimated ? ' title="Estimado: el GPS no tuvo señal en este km"' : ''}>
       <span>${s.partial ? fmtDist(s.distM) : `km ${s.km}`}</span>
       <div class="bar"><i style="width:${w.toFixed(0)}%"></i></div>
-      <b>${fmtPace(s.paceMinPerKm)}</b>
+      <b>${s.estimated ? '≈' : ''}${fmtPace(s.paceMinPerKm)}</b>
       <em>+${Math.round(s.climbM)} m</em>
     </div>`;
   }).join('');
-  return `<div class="sec-h">Parciales · ritmo y subida</div><div class="splits">${rows}</div>`;
+  const note = splits.some((s) => s.estimated) ? '<p class="splits-note">≈ Estimado: en esos km el GPS no tuvo señal (pantalla apagada) y el ritmo se repartió parejo.</p>' : '';
+  return `<div class="sec-h">Parciales · ritmo y subida</div><div class="splits">${rows}</div>${note}`;
 }
 
 // Subidas sostenidas, con largo, pendiente, desnivel y velocidad media.

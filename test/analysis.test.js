@@ -82,3 +82,29 @@ test('velocidad por tramo: a 20 km/h cada tramo marca ≈ 20', () => {
   for (const s of segs) assert.ok(Math.abs(s.kmh - 20) < 0.5, 'kmh ' + s.kmh);
   assert.deepEqual(speedSegments(line(1)), []);
 });
+
+test('un tramo sin señal de varios km no deja parciales en blanco: se reparten y se marcan como estimados', () => {
+  const T0 = Date.UTC(2026, 11, 13, 13, 0);
+  const pts = [];
+  let lat = -33.40, t = T0;
+  for (let i = 0; i < 400; i++) { pts.push({ lat, lon: -70.6, ele: 600, t }); lat -= 0.000045; t += 1000; } // ~2 km
+  lat -= 0.045; t += 1000 * 1000; // salto de ~5 km en 1000 s (18 km/h): pantalla apagada
+  for (let i = 0; i < 400; i++) { pts.push({ lat, lon: -70.6, ele: 600, t }); lat -= 0.000045; t += 1000; }
+  const s = splitsFor(pts);
+  const full = s.filter((x) => !x.partial);
+  assert.ok(full.length >= 8, String(full.length));
+  assert.ok(full.every((x) => x.paceMinPerKm > 0), 'ningún km sin ritmo');
+  const est = full.filter((x) => x.estimated);
+  assert.ok(est.length >= 4 && est.length <= 6, String(est.length));
+  for (const x of est) assert.ok(Math.abs(x.avgKmh - 18) < 1.5, String(x.avgKmh));
+  assert.ok(!full[0].estimated);
+});
+
+test('una pausa larga detenido no alarga el km', () => {
+  const T0 = Date.UTC(2026, 11, 13, 13, 0);
+  const pts = [];
+  let lat = -33.40, t = T0;
+  for (let i = 0; i < 500; i++) { pts.push({ lat, lon: -70.6, ele: 600, t }); lat -= 0.000045; t += 1000; if (i === 100) t += 20 * 60e3; }
+  const s = splitsFor(pts);
+  assert.ok(s[0].elapsedMs < 5 * 60e3, String(s[0].elapsedMs));
+});
