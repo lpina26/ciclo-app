@@ -1,7 +1,7 @@
 // Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
 // Los datos de rides viven en localStorage; aquí sólo se guardan archivos.
 
-const SHELL_CACHE = 'ciclo-shell-v6';
+const SHELL_CACHE = 'ciclo-shell-v8';
 const TILE_CACHE = 'ciclo-tiles-v1';
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
@@ -20,6 +20,12 @@ const SHELL = [
   './src/photos.js',
   './src/workshop.js',
   './vendor/exifr.mjs',
+  './vendor/mp4-muxer.mjs',
+  './src/cinema.js',
+  './src/studio.js',
+  './src/fit.js',
+  './src/tcx.js',
+  './src/training.js',
   './fonts/barlow-condensed-latin-500-normal.woff2',
   './fonts/barlow-condensed-latin-600-normal.woff2',
   './fonts/barlow-condensed-latin-700-normal.woff2',

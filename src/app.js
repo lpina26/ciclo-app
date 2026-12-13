@@ -3,13 +3,18 @@ import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG }
 import { elevationPath } from './profile.js';
 import { splitsFor, detectClimbs } from './analysis.js';
 import { LEVELS } from './workshop.js';
+import { renderRideVideo, FORMATS } from './studio.js';
+import { buildTimeline } from './cinema.js';
+import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
 import { toGpx, parseGpx } from './gpx.js';
+import { parseFit, isFit } from './fit.js';
+import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
-  saveDraft, loadDraft, clearDraft, getWeight, setWeight,
+  saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
 } from './store.js';
 import { createMap } from './map.js';
 import { shareCardBlob, shareFileName } from './share.js';
@@ -35,6 +40,21 @@ const els = {
   alt: $('#m-alt'),
   kcal: $('#m-kcal'),
   weight: $('#weight'),
+  goalType: $('#goal-type'),
+  goalValue: $('#goal-value'),
+  goalValWrap: $('#goal-val-wrap'),
+  goalUnit: $('#goal-unit'),
+  goalDist: $('#goal-dist'),
+  goalDistWrap: $('#goal-dist-wrap'),
+  voice: $('#voice-toggle'),
+  autoPause: $('#autopause-toggle'),
+  coach: $('#coach'),
+  coachTitle: $('#coach-title'),
+  coachGoal: $('#coach-goal'),
+  coachSplit: $('#coach-split'),
+  coachText: $('#coach-text'),
+  goalBar: $('#goal-bar'),
+  goalFill: $('#goal-fill'),
   recover: $('#recover'),
   recoverText: $('#recover-text'),
   recoverYes: $('#recover-yes'),
@@ -114,6 +134,13 @@ function setStatus(kind, text) {
 // --- estado de la grabación -------------------------------------------------
 let activeMs = 0;     // tiempo activo acumulado (sin pausas)
 let activeSince = 0;  // inicio del tramo activo actual
+// Pausa automática: si no avanzas en AUTO_PAUSE_MS el cronómetro se congela (desde el último avance)
+// y vuelve a correr apenas pedaleas. Así el tiempo cuenta solo lo que entrenaste.
+const AUTO_PAUSE_MS = 8000;
+const RESUME_KMH = 4;
+let autoPauseOn = getAutoPause();
+let autoPaused = false;
+let lastMoveAt = 0;   // performance.now() del último avance real
 let startedAt = 0;
 let tickTimer = 0;
 let lastRender = 0;
@@ -136,18 +163,234 @@ els.weight.addEventListener('change', () => {
   if (openId) openRide(openId);
 });
 
+// ---------- Objetivo y reporte cada 5 km ----------
+let goal = getGoal();
+let voiceOn = getVoice();
+let liveSplits = [];   // tramos de 5 km ya completados en el ride en curso
+let announced = 0;     // cuántos tramos ya se anunciaron
+
+function fmtGoal(g) {
+  if (!g || g.type === 'none' || !(g.value > 0)) return '';
+  const v = g.value.toLocaleString('es-CL');
+  if (g.type === 'speed') return `Meta: ${v} km/h${g.distanceKm > 0 ? ` en ${g.distanceKm} km` : ''}`;
+  return `Meta: ${v} ${GOALS[g.type].unit}`;
+}
+
+function renderGoalForm() {
+  const def = GOALS[goal.type] || GOALS.none;
+  els.goalType.value = goal.type;
+  els.goalValWrap.hidden = goal.type === 'none';
+  els.goalDistWrap.hidden = goal.type !== 'speed';
+  if (def.unit) {
+    els.goalUnit.textContent = def.unit;
+    Object.assign(els.goalValue, { min: def.min, max: def.max, step: def.step });
+    els.goalValue.value = goal.value ?? def.def;
+  }
+  els.goalDist.value = goal.distanceKm || '';
+  els.voice.setAttribute('aria-pressed', String(voiceOn));
+  els.autoPause.setAttribute('aria-pressed', String(autoPauseOn));
+}
+
+function readGoalForm() {
+  const type = els.goalType.value;
+  const def = GOALS[type];
+  if (type === 'none') goal = { type };
+  else {
+    let value = Number(els.goalValue.value);
+    if (goal.type !== type || !(value >= def.min && value <= def.max)) value = def.def;
+    const d = Number(els.goalDist.value);
+    goal = { type, value, ...(type === 'speed' && d >= 1 && d <= 500 ? { distanceKm: d } : {}) };
+  }
+  setGoal(goal);
+  renderGoalForm();
+}
+
+renderGoalForm();
+els.goalType.addEventListener('change', readGoalForm);
+els.goalValue.addEventListener('change', readGoalForm);
+els.goalDist.addEventListener('change', readGoalForm);
+els.autoPause.addEventListener('click', () => {
+  autoPauseOn = !autoPauseOn;
+  setAutoPause(autoPauseOn);
+  if (!autoPauseOn && autoPaused) {
+    activeSince = performance.now();
+    setAutoPaused(false);
+  }
+  renderGoalForm();
+  toast(autoPauseOn ? 'Pausa automática activada: el tiempo detenido no cuenta' : 'Pausa automática desactivada');
+});
+els.voice.addEventListener('click', () => {
+  voiceOn = !voiceOn;
+  setVoice(voiceOn);
+  renderGoalForm();
+  if (voiceOn) speak('Voz activada. Te aviso cada 5 kilómetros.');
+});
+
+function speak(text) {
+  if (!voiceOn || !('speechSynthesis' in window)) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'es-CL';
+    const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith('es'));
+    if (v) u.voice = v;
+    u.rate = 1.02;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch { /* sin voz disponible */ }
+}
+
+function resetCoach(points = []) {
+  liveSplits = splitReport(points, { weightKg }).filter((s) => !s.partial);
+  announced = liveSplits.length;
+}
+
+// Tarjeta del entrenador: último tramo de 5 km, avance del objetivo y recomendación.
+function renderCoach(m, points) {
+  if (!startedAt) {
+    els.coach.hidden = true;
+    return;
+  }
+  // los tramos se recalculan solo al cruzar cada 5 km
+  if (Math.floor(m.distanceM / SPLIT_M) > liveSplits.length) {
+    liveSplits = splitReport(points, { weightKg }).filter((s) => !s.partial);
+  }
+  const now = { distanceM: m.distanceM, movingMs: m.movingMs, kcal: m.kcal, avgKmh: m.avgKmh };
+  const rec = recommend(goal, now, liveSplits);
+  const last = liveSplits[liveSplits.length - 1];
+  els.coach.hidden = false;
+  els.coach.dataset.status = rec.status;
+  els.coachGoal.textContent = fmtGoal(goal);
+  if (last) {
+    els.coachTitle.textContent = `Km ${last.fromKm.toLocaleString('es-CL')} a ${last.toKm.toLocaleString('es-CL')}`;
+    els.coachSplit.innerHTML = [
+      [clockText(last.movingMs || last.elapsedMs), 'tiempo del tramo'],
+      [fmtNum(last.avgKmh), 'km/h'],
+      [Math.round(last.kcal).toLocaleString('es-CL'), 'kcal'],
+    ].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+  } else {
+    const left = (SPLIT_M - m.distanceM) / 1000;
+    els.coachTitle.textContent = 'Reporte cada 5 km';
+    els.coachSplit.innerHTML = '';
+    if (rec.status === 'libre') rec.text = `Primer reporte en ${fmtNum(Math.max(0, left))} km.`;
+  }
+  els.coachText.textContent = rec.text;
+  const pct = goalProgress(goal, m);
+  els.goalBar.hidden = pct == null;
+  if (pct != null) els.goalFill.style.width = `${Math.min(100, pct * 100).toFixed(1)}%`;
+
+  if (liveSplits.length > announced) {
+    announced = liveSplits.length;
+    els.coach.classList.remove('pop');
+    void els.coach.offsetWidth;
+    els.coach.classList.add('pop');
+    navigator.vibrate?.([120, 80, 120]);
+    speak(splitVoice(last, rec));
+    showSplitPop(last, liveSplits[liveSplits.length - 2], rec, pct);
+  }
+}
+
+// Reporte en pantalla al completar cada 5 km: grande, sobre el mapa, se cierra solo a los 20 s.
+let splitPopTimer = 0;
+function showSplitPop(s, prev, rec, pct) {
+  const pop = $('#split-pop');
+  const delta = (cur, before, higherIsBetter = true) => {
+    if (before == null || !(before > 0)) return '';
+    const d = cur - before;
+    if (Math.abs(d) < 0.1) return '';
+    const good = higherIsBetter ? d > 0 : d < 0;
+    return `<em class="${good ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${fmtNum(Math.abs(d))}</em>`;
+  };
+  pop.dataset.status = rec.status;
+  $('#sp-eyebrow').textContent = `Reporte · tramo ${s.n}`;
+  $('#sp-title').textContent = `Km ${s.fromKm.toLocaleString('es-CL')} a ${s.toKm.toLocaleString('es-CL')}`;
+  $('#sp-stats').innerHTML = [
+    [clockText(s.movingMs || s.elapsedMs), 'tiempo', ''],
+    [fmtNum(s.avgKmh), 'km/h', delta(s.avgKmh, prev?.avgKmh)],
+    [Math.round(s.kcal).toLocaleString('es-CL'), 'kcal', ''],
+  ].map(([v, l, d]) => `<div><b>${v}</b><span>${l} ${d}</span></div>`).join('');
+  $('#sp-bar').hidden = pct == null;
+  if (pct != null) {
+    $('#sp-fill').style.width = `${Math.min(100, pct * 100).toFixed(1)}%`;
+    $('#sp-goal').textContent = `${fmtGoal(goal)} · ${Math.min(100, Math.round(pct * 100))} %`;
+  }
+  $('#sp-text').textContent = rec.text;
+  pop.hidden = false;
+  const t = $('#sp-timer');
+  t.classList.remove('run');
+  void t.offsetWidth;
+  t.classList.add('run');
+  clearTimeout(splitPopTimer);
+  splitPopTimer = setTimeout(() => { pop.hidden = true; }, 20000);
+}
+$('#sp-close').addEventListener('click', () => {
+  clearTimeout(splitPopTimer);
+  $('#split-pop').hidden = true;
+});
+
+function goalProgress(g, m) {
+  if (!g || g.type === 'none' || !(g.value > 0)) return null;
+  if (g.type === 'distance') return m.distanceM / 1000 / g.value;
+  if (g.type === 'kcal') return m.kcal / g.value;
+  if (g.type === 'time') return m.movingMs / 60000 / g.value;
+  if (g.type === 'speed' && g.distanceKm > 0) return m.distanceM / 1000 / g.distanceKm;
+  return null;
+}
+
 function currentActiveMs() {
-  return activeMs + (recorder.state === 'recording' ? performance.now() - activeSince : 0);
+  return activeMs + (recorder.state === 'recording' && !autoPaused ? performance.now() - activeSince : 0);
+}
+
+// Suma al tiempo de entrenamiento el tramo activo en curso (si no está en pausa automática).
+function commitActive() {
+  if (recorder.state === 'recording' && !autoPaused) activeMs += performance.now() - activeSince;
+  activeSince = performance.now();
+}
+
+function setAutoPaused(on) {
+  autoPaused = on;
+  document.body.classList.toggle('autopaused', on);
+}
+
+// ¿Este punto es avance real? Velocidad desde el punto anterior, filtrando el ruido del GPS.
+function isMoving(point, all) {
+  const prev = all[all.length - 2];
+  if (!prev || point.seg || !(point.t > prev.t)) return false;
+  const step = haversine(prev, point);
+  const kmh = (step / ((point.t - prev.t) / 1000)) * 3.6;
+  return kmh >= RESUME_KMH && step >= Math.max(3, Math.min(point.acc ?? 0, 30) * 0.4);
+}
+
+function checkAutoPause() {
+  if (!autoPauseOn || autoPaused || recorder.state !== 'recording' || !lastMoveAt) return;
+  const now = performance.now();
+  if (now - lastMoveAt < AUTO_PAUSE_MS) return;
+  // el tiempo detenido no cuenta: se suma solo hasta el último avance
+  activeMs += Math.max(0, lastMoveAt - activeSince);
+  activeSince = now;
+  setAutoPaused(true);
+  setStatus('idle', 'Pausa automática');
+  updateClock();
+  speak('Pausa automática.');
 }
 
 // Guarda el ride en curso para no perderlo si la página se cierra o se recarga.
 function persistDraft() {
   if (!startedAt || !recorder.points.length) return;
-  saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points });
+  saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal });
 }
 
 const recorder = new Recorder({
   onPoint(point, all) {
+    if (isMoving(point, all)) {
+      lastMoveAt = performance.now();
+      if (autoPaused) {
+        activeSince = lastMoveAt;
+        setAutoPaused(false);
+        speak('Entrenamiento reanudado.');
+      }
+    } else if (!lastMoveAt) {
+      lastMoveAt = performance.now();
+    }
     mapView.setHere(point);
     if (all.length === 1) mapView.followHere(point);
     const now = performance.now();
@@ -156,7 +399,7 @@ const recorder = new Recorder({
       renderLive(all);
     }
     els.accuracy.textContent = point.acc != null ? `±${Math.round(point.acc)} m` : '—';
-    setStatus('ok', 'GPS activo');
+    if (!autoPaused) setStatus('ok', 'GPS activo');
   },
   onError(msg) {
     setStatus('error', 'Sin GPS');
@@ -200,9 +443,11 @@ function renderLive(points) {
   els.pace.textContent = fmtPace(m.paceMinPerKm);
   els.alt.textContent = m.currentEle != null ? Math.round(m.currentEle).toLocaleString('es-CL') : '—';
   mapView.setTrack(points);
+  renderCoach(m, points);
 }
 
 function updateClock() {
+  checkAutoPause();
   const s = Math.floor(currentActiveMs() / 1000);
   const h = Math.floor(s / 3600);
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
@@ -215,38 +460,95 @@ function setControls(state) {
   els.start.hidden = state === 'recording';
   els.pause.hidden = state !== 'recording';
   els.stop.hidden = state === 'idle';
-  els.startLabel.textContent = state === 'paused' ? 'Continuar' : 'Iniciar';
+  els.startLabel.textContent = state === 'paused' ? 'Reanudar' : 'Iniciar';
+  els.start.setAttribute('aria-label', state === 'paused' ? 'Reanudar entrenamiento' : 'Iniciar entrenamiento');
   els.stop.disabled = state === 'idle';
   document.body.dataset.state = state;
+  if (state === 'idle') els.coach.hidden = true;
 }
 
 function startRide() {
   if (recorder.state === 'idle') {
     startedAt = Date.now();
     activeMs = 0;
+    resetCoach();
     renderLive([]);
+    if (voiceOn && 'speechSynthesis' in window) speechSynthesis.getVoices();
   }
+  const resuming = recorder.points.length > 0;
   if (!recorder.start()) return;
   activeSince = performance.now();
+  lastMoveAt = performance.now();
+  setAutoPaused(false);
   clearInterval(tickTimer);
   tickTimer = setInterval(updateClock, 250);
   setControls('recording');
   setStatus('wait', 'Buscando señal GPS…');
   keepAwake(true);
   hideRecover();
-  toast(recorder.points.length ? 'Ride reanudado' : 'Ride iniciado');
+  toast(resuming ? 'Entrenamiento reanudado' : 'Entrenamiento iniciado');
+  speak(resuming ? 'Entrenamiento reanudado.' : `Entrenamiento iniciado.${goal.type !== 'none' && goal.value > 0 ? ` ${fmtGoal(goal).replace('Meta:', 'Tu meta:').replace('km/h', 'kilómetros por hora').replace(/ km\b/, ' kilómetros')}.` : ''}`);
 }
 
-function pauseRide() {
+function pauseRide({ silent = false } = {}) {
   if (recorder.state !== 'recording') return;
-  activeMs += performance.now() - activeSince;
+  commitActive();
+  setAutoPaused(false);
   recorder.pause();
+  if (!silent) {
+    const m = computeMetrics(recorder.points, { weightKg });
+    speak(`Entrenamiento en pausa. Llevas ${fmtNum(m.distanceM / 1000)} kilómetros en ${spokenDuration(currentActiveMs())}.`);
+  }
   clearInterval(tickTimer);
   updateClock();
   setControls('paused');
   setStatus('idle', 'En pausa');
   keepAwake(false);
   persistDraft();
+}
+
+// ---------- Finalizar: pausa, muestra el resumen y pide confirmar ----------
+function openFinish() {
+  if (recorder.state === 'idle') return;
+  pauseRide({ silent: true });
+  const m = computeMetrics(recorder.points, { weightKg });
+  const trainMs = currentActiveMs();
+  $('#finish-stats').innerHTML = [
+    [fmtKm(m.distanceM), 'km'],
+    [clockText(trainMs), 'tiempo de entrenamiento'],
+    [fmtNum(m.avgKmh), 'km/h promedio'],
+    [Math.round(m.kcal).toLocaleString('es-CL'), 'kcal activas'],
+  ].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+  const r = goal.type !== 'none' && goal.value > 0
+    ? recommend(goal, { distanceM: m.distanceM, movingMs: m.movingMs, kcal: m.kcal, avgKmh: m.avgKmh }, liveSplits)
+    : null;
+  $('#finish-goal').textContent = r ? `${fmtGoal(goal)}. ${r.text.split('. ').slice(0, 2).join('. ')}` : '';
+  const dead = Math.max(0, Date.now() - startedAt - trainMs);
+  $('#finish-note').textContent = dead >= 60000 ? `Pausas y detenciones (${clockText(dead)}) no cuentan en tu tiempo ni en tu promedio.` : '';
+  const discard = $('#finish-discard');
+  delete discard.dataset.armed;
+  discard.textContent = 'Descartar entrenamiento';
+  $('#finish').hidden = false;
+  $('#finish-save').focus();
+}
+
+function closeFinish() {
+  $('#finish').hidden = true;
+}
+
+function discardRide() {
+  recorder.stop();
+  clearInterval(tickTimer);
+  clearDraft();
+  startedAt = 0;
+  activeMs = 0;
+  setAutoPaused(false);
+  setControls('idle');
+  setStatus('idle', 'Listo');
+  keepAwake(false);
+  renderLive([]);
+  updateClock();
+  toast('Entrenamiento descartado');
 }
 
 function defaultName(date) {
@@ -256,7 +558,8 @@ function defaultName(date) {
 }
 
 function stopRide() {
-  if (recorder.state === 'recording') activeMs += performance.now() - activeSince;
+  commitActive();
+  setAutoPaused(false);
   const points = recorder.stop();
   clearInterval(tickTimer);
   updateClock();
@@ -269,7 +572,8 @@ function stopRide() {
     toast('Ride muy corto para guardar');
     return;
   }
-  const metrics = computeMetrics(points);
+  const metrics = computeMetrics(points, { weightKg });
+  speak(`Entrenamiento finalizado. ${fmtNum(metrics.distanceM / 1000)} kilómetros en ${spokenDuration(activeMs)}, a ${fmtNum(metrics.avgKmh)} kilómetros por hora de promedio y ${Math.round(metrics.kcal)} calorías.`);
   const ride = {
     id: newRideId(),
     name: defaultName(new Date(startedAt)),
@@ -279,7 +583,10 @@ function stopRide() {
     metrics,
     points,
     source: 'recorded',
+    goal,
   };
+  startedAt = 0;
+  els.coach.hidden = true;
   if (saveRide(ride)) {
     clearDraft();
     toast('Ride guardado');
@@ -316,6 +623,8 @@ function recoverDraft() {
   startedAt = d.startedAt;
   activeMs = d.activeMs || 0;
   recorder.restore(d.points);
+  if (d.goal) goal = d.goal;
+  resetCoach(d.points);
   renderLive(recorder.points);
   mapView.fitTrack(recorder.points);
   setControls('paused');
@@ -359,6 +668,33 @@ function renderRides() {
 }
 
 const fmtDist = (m) => (m >= 1000 ? `${fmtKm(m)} km` : `${Math.round(m)} m`);
+
+// Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
+function fiveKmHtml(ride, m) {
+  const splits = splitReport(ride.points, { weightKg });
+  const tips = nextTraining(ride.goal, m, splits);
+  if (!splits.length && !tips.length) return '';
+  const fastest = Math.max(...splits.filter((s) => !s.partial).map((s) => s.avgKmh), 0);
+  const hasHr = splits.some((s) => s.avgHr != null);
+  const rows = splits.map((s) => {
+    const km = (v) => v.toLocaleString('es-CL', { maximumFractionDigits: 1 });
+    const best = !s.partial && s.avgKmh === fastest && splits.length > 1;
+    return `<div class="five-row">
+      <b>km ${km(s.fromKm)}–${km(s.toKm)}<small>+${Math.round(s.climbM)} m${hasHr && s.avgHr ? ` · ${Math.round(s.avgHr)} lpm` : ''}</small></b>
+      <span>${clockText(s.movingMs || s.elapsedMs)}</span>
+      <span class="${best ? 'best' : ''}">${fmtNum(s.avgKmh)}</span>
+      <span>${Math.round(s.kcal).toLocaleString('es-CL')}</span>
+    </div>`;
+  }).join('');
+  const table = splits.length
+    ? `<div class="sec-h">Cada 5 km${ride.goal && ride.goal.type !== 'none' ? ` · ${fmtGoal(ride.goal)}` : ''}</div>
+       <div class="five"><div class="five-row head"><b>Tramo</b><span>Tiempo</span><span>km/h</span><span>kcal</span></div>${rows}</div>`
+    : '';
+  const tipHtml = tips.length
+    ? `<div class="sec-h">Para tu próximo entrenamiento</div><ul class="tips">${tips.map((t) => `<li>${t}</li>`).join('')}</ul>`
+    : '';
+  return table + tipHtml;
+}
 
 // Parciales por km: ritmo con barra relativa al mejor km, y subida de cada tramo.
 function splitsHtml(points) {
@@ -540,6 +876,124 @@ function closeFlyover() {
   if (openId) openRide(openId);
 }
 
+// --- estudio de video ---------------------------------------------------------
+let studio = null;
+
+function showStudioStep(step) {
+  for (const s of ['pick', 'run', 'done']) $(`#studio-${s}`).hidden = s !== step;
+  $('#studio-err').hidden = true;
+}
+
+async function updateStudioEstimate() {
+  if (!studio) return;
+  try {
+    const photos = (await listPhotos(studio.ride.id)).filter((p) => p.idx != null);
+    const tl = buildTimeline(studio.ride.points, { photos });
+    const n = photos.length;
+    $('#studio-est').textContent = `Video de ${Math.round(tl.duration)} s en 1080p, con mapa satelital en 3D${n ? ` y ${n} foto${n === 1 ? '' : 's'} del recorrido` : ''}. Necesita conexión para cargar el mapa.`;
+  } catch {
+    $('#studio-est').textContent = '';
+  }
+}
+
+function openStudio() {
+  const ride = getRide(openId);
+  if (!ride || ride.points.length < 2) {
+    toast('Este ride no tiene recorrido suficiente para un video');
+    return;
+  }
+  studio = { ride };
+  $('#studio-title').textContent = ride.name;
+  showStudioStep('pick');
+  $('#studio').hidden = false;
+  updateStudioEstimate();
+}
+
+function closeStudio() {
+  if (!studio) return;
+  studio.abort?.abort();
+  if (studio.url) URL.revokeObjectURL(studio.url);
+  $('#studio-video').removeAttribute('src');
+  studio = null;
+  $('#studio').hidden = true;
+}
+
+async function startVideo() {
+  if (!studio) return;
+  const format = document.querySelector('input[name="studio-format"]:checked')?.value || 'vertical';
+  const spec = FORMATS[format];
+  const prev = $('#studio-preview');
+  const scale = 384 / Math.max(spec.w, spec.h);
+  prev.width = Math.round(spec.w * scale);
+  prev.height = Math.round(spec.h * scale);
+  const pctx = prev.getContext('2d');
+  pctx.fillStyle = '#000';
+  pctx.fillRect(0, 0, prev.width, prev.height);
+  $('#studio-bar').style.width = '0%';
+  $('#studio-pct').textContent = 'Preparando mapa…';
+  showStudioStep('run');
+  const abort = new AbortController();
+  studio.abort = abort;
+  let lock = null;
+  try {
+    lock = await navigator.wakeLock?.request('screen');
+  } catch {
+    /* sin bloqueo de pantalla: sigue igual */
+  }
+  let last = 0;
+  try {
+    const photos = await listPhotos(studio.ride.id);
+    const result = await renderRideVideo({
+      ride: studio.ride,
+      metrics: computeMetrics(studio.ride.points, { weightKg }),
+      weightKg,
+      photos,
+      format,
+      signal: abort.signal,
+      onProgress: (p, canvas) => {
+        const pct = Math.floor(p * 100);
+        $('#studio-bar').style.width = `${pct}%`;
+        $('#studio-pct').textContent = `${pct} %`;
+        const now = performance.now();
+        if (now - last > 150) {
+          pctx.drawImage(canvas, 0, 0, prev.width, prev.height);
+          last = now;
+        }
+      },
+    });
+    if (!studio) return;
+    studio.result = result;
+    studio.url = URL.createObjectURL(result.blob);
+    $('#studio-video').src = studio.url;
+    showStudioStep('done');
+  } catch (err) {
+    if (!studio) return;
+    showStudioStep('pick');
+    if (err?.name !== 'AbortError') {
+      $('#studio-err').textContent = err?.message || 'No se pudo crear el video';
+      $('#studio-err').hidden = false;
+    }
+  } finally {
+    lock?.release?.().catch(() => {});
+    if (studio) studio.abort = null;
+  }
+}
+
+async function shareVideo() {
+  const r = studio?.result;
+  if (!r) return;
+  const file = new File([r.blob], r.fileName, { type: 'video/mp4' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: studio.ride.name });
+      return;
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+    }
+  }
+  downloadBlob(r.blob, r.fileName);
+}
+
 let openId = null;
 function openRide(id) {
   const ride = getRide(id);
@@ -551,18 +1005,23 @@ function openRide(id) {
   els.detailMeta.textContent = `${hora(ride.startedAt)}–${hora(ride.endedAt || ride.startedAt)} · ${dia} · ${weightKg} kg`;
   const rows = [
     [fmtKm(m.distanceM), 'km'],
-    [formatDuration(ride.activeMs || m.movingMs), 'tiempo activo'],
+    [formatDuration(Math.min(ride.activeMs || Infinity, m.movingMs) || ride.activeMs || m.movingMs), 'tiempo de entrenamiento'],
     [fmtNum(m.avgKmh), 'km/h promedio'],
     [Math.round(m.kcal).toLocaleString('es-CL'), 'kcal activas'],
     [Math.round(m.kcalTotal).toLocaleString('es-CL'), 'kcal totales'],
     [m.minEle != null ? `${Math.round(m.minEle)}–${Math.round(m.maxEle)} m` : '—', 'altitud'],
     [fmtNum(m.maxKmh), 'km/h máxima'],
     [fmtPace(m.paceMinPerKm), 'min/km'],
-    [m.avgPowerW != null ? `${Math.round(m.avgPowerW)} W` : '—', 'potencia estimada'],
+    m.measuredPowerW != null
+      ? [`${Math.round(m.measuredPowerW)} W`, 'potencia medida']
+      : [m.avgPowerW != null ? `${Math.round(m.avgPowerW)} W` : '—', 'potencia estimada'],
+    ...(m.avgHr != null ? [[`${Math.round(m.avgHr)}`, 'pulso prom. lpm'], [`${Math.round(m.maxHr)}`, 'pulso máx. lpm']] : []),
+    ...(m.avgCad != null ? [[`${Math.round(m.avgCad)}`, 'cadencia rpm']] : []),
+    ...(m.maxPowerW != null ? [[`${Math.round(m.maxPowerW)} W`, 'potencia máx.']] : []),
     [`+${Math.round(m.climbM)} m`, 'subida'],
     [`${m.descentM >= 0.5 ? '−' : ''}${Math.round(m.descentM)} m`, 'bajada'],
     [m.avgAccuracyM != null ? `±${Math.round(m.avgAccuracyM)} m` : '—', 'precisión GPS'],
-    [formatDuration(m.elapsedMs), 'tiempo total'],
+    [formatDuration(m.elapsedMs), 'total con pausas'],
     [ride.points.length.toLocaleString('es-CL'), 'puntos GPS'],
   ];
   els.detailName.textContent = ride.name;
@@ -577,7 +1036,7 @@ function openRide(id) {
        </svg>`
     : '';
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
-  els.detailProfile.innerHTML = legendHtml + profHtml + splitsHtml(ride.points) + climbsHtml(ride.points);
+  els.detailProfile.innerHTML = legendHtml + profHtml + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
   els.detail.hidden = false;
   renderPhotos(ride.id);
   mapView.setTrack(ride.points);
@@ -643,16 +1102,36 @@ function removeOpen() {
   toast('Ride eliminado');
 }
 
+// Lee GPX, TCX o FIT según el contenido (no según la extensión, que a veces viene mal).
+async function readRideFile(file) {
+  const buf = await file.arrayBuffer();
+  if (isFit(buf)) return parseFit(buf);
+  const text = new TextDecoder().decode(buf);
+  if (isTcx(text)) return parseTcx(text);
+  return parseGpx(text);
+}
+
+// Los relojes graban un punto por segundo: se guarda uno cada 2 s para no llenar el almacenamiento.
+function thinPoints(points, minGapMs = 2000) {
+  if (points.length <= 5000) return points;
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    if (points[i].t - out[out.length - 1].t >= minGapMs) out.push(points[i]);
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
 async function importFile(file) {
   try {
-    const text = await file.text();
-    const points = parseGpx(text);
-    if (points.length < 2) throw new Error('sin puntos');
+    const all = await readRideFile(file);
+    if (all.length < 2) throw new Error('sin puntos');
+    const points = thinPoints(all);
     const metrics = computeMetrics(points);
     const t0 = points.find((p) => p.t)?.t ?? Date.now();
     const ride = {
       id: newRideId(),
-      name: file.name.replace(/\.gpx$/i, '') || 'Ride importado',
+      name: file.name.replace(/\.(gpx|tcx|fit)$/i, '') || 'Ride importado',
       startedAt: t0,
       endedAt: points.at(-1).t ?? t0,
       activeMs: metrics.movingMs,
@@ -665,19 +1144,45 @@ async function importFile(file) {
     openRide(ride.id);
     toast('Ride importado');
   } catch {
-    toast('Ese archivo no tiene un recorrido GPX válido', 4000);
+    toast('Ese archivo no tiene un recorrido válido (GPX, TCX o FIT con GPS)', 4500);
   }
 }
 
 // --- eventos ----------------------------------------------------------------
 els.start.addEventListener('click', startRide);
 els.pause.addEventListener('click', pauseRide);
-els.stop.addEventListener('click', stopRide);
+els.stop.addEventListener('click', openFinish);
+$('#finish-save').addEventListener('click', () => {
+  closeFinish();
+  stopRide();
+});
+$('#finish-resume').addEventListener('click', () => {
+  closeFinish();
+  startRide();
+});
+$('#finish-discard').addEventListener('click', (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.armed) {
+    b.dataset.armed = '1';
+    b.textContent = 'Toca otra vez para descartar (no se puede deshacer)';
+    return;
+  }
+  closeFinish();
+  discardRide();
+});
 els.recoverYes.addEventListener('click', recoverDraft);
 els.recoverNo.addEventListener('click', discardDraft);
 els.detailClose.addEventListener('click', closeDetail);
 els.detailShare.addEventListener('click', shareOpen);
 els.detailFly.addEventListener('click', openFlyover);
+$('#detail-video').addEventListener('click', openStudio);
+$('#studio-close').addEventListener('click', closeStudio);
+$('#studio-go').addEventListener('click', startVideo);
+$('#studio-cancel').addEventListener('click', () => studio?.abort?.abort());
+$('#studio-again').addEventListener('click', () => showStudioStep('pick'));
+$('#studio-save').addEventListener('click', () => studio?.result && downloadBlob(studio.result.blob, studio.result.fileName));
+$('#studio-share').addEventListener('click', shareVideo);
+document.querySelectorAll('input[name="studio-format"]').forEach((r) => r.addEventListener('change', updateStudioEstimate));
 els.flyClose.addEventListener('click', closeFlyover);
 els.flyPlay.addEventListener('click', () => setPlaying(!fly.playing));
 els.flyScrub.addEventListener('input', () => {

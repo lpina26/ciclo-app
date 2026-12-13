@@ -93,3 +93,53 @@ export function setWeight(kg) {
     return false;
   }
 }
+
+// Objetivo del entrenamiento ({type, value, distanceKm}) y si se anuncian los tramos por voz.
+const GOAL_KEY = 'ciclo:goal';
+const VOICE_KEY = 'ciclo:voice';
+
+export function getGoal() {
+  try {
+    const g = JSON.parse(localStorage.getItem(GOAL_KEY));
+    return g && typeof g.type === 'string' ? g : { type: 'none' };
+  } catch {
+    return { type: 'none' };
+  }
+}
+
+export function setGoal(goal) {
+  try {
+    localStorage.setItem(GOAL_KEY, JSON.stringify(goal));
+  } catch { /* sin espacio: el objetivo vale solo para esta sesión */ }
+}
+
+export function getVoice() {
+  try {
+    return localStorage.getItem(VOICE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function setVoice(on) {
+  try {
+    localStorage.setItem(VOICE_KEY, on ? 'on' : 'off');
+  } catch { /* nada */ }
+}
+
+// Pausa automática: el cronómetro se detiene solo cuando el ciclista se detiene.
+const AUTOPAUSE_KEY = 'ciclo:autopause';
+
+export function getAutoPause() {
+  try {
+    return localStorage.getItem(AUTOPAUSE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function setAutoPause(on) {
+  try {
+    localStorage.setItem(AUTOPAUSE_KEY, on ? 'on' : 'off');
+  } catch { /* nada */ }
+}

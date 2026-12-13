@@ -4,7 +4,7 @@ import { nearestIndex, nearestIndexByTime } from './flyover.js';
 
 const DB_NAME = 'rodada';
 const STORE = 'photos';
-const MAX_EDGE = 760;             // px de la miniatura
+const MAX_EDGE = 1600;            // px del lado mayor: nítida en el video 1080p
 const TIME_WINDOW_MS = 5 * 60000; // margen alrededor del ride para ubicar por hora
 
 let dbPromise = null;

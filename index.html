@@ -137,8 +137,20 @@
     body[data-state="recording"] .rec { background: var(--hot); animation: rec 1.6s infinite; }
     body[data-state="paused"] .rec { background: var(--amber); }
     @keyframes rec { 0% { box-shadow: 0 0 0 0 rgba(255, 90, 60, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(255, 90, 60, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 90, 60, 0); } }
-    .s-rec, .s-pause { display: none; }
-    body[data-state="recording"] .s-rec, body[data-state="paused"] .s-pause { display: inline; }
+    .s-rec, .s-pause, .s-auto { display: none; }
+    body[data-state="recording"]:not(.autopaused) .s-rec, body[data-state="paused"] .s-pause, body.autopaused[data-state="recording"] .s-auto { display: inline; }
+    .pause-hint { display: none; margin: 6px auto 0; max-width: 340px; text-align: center; font-size: 12.5px; line-height: 1.45; color: var(--amber); }
+    body[data-state="paused"] .pause-hint { display: block; }
+    body.autopaused #m-time { color: var(--amber); }
+    .finish-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 4px 0 14px; }
+    .finish-stats div { padding: 12px 14px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); display: grid; gap: 2px; }
+    .finish-stats b { font-family: var(--font-display); font-size: 28px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .finish-stats span { font-size: 11.5px; color: var(--ink-3); }
+    .finish-goal { margin: 0 0 14px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+    .finish-goal:empty { display: none; }
+    .finish-note { margin: 0 0 14px; font-size: 12px; color: var(--ink-3); }
+    .finish-actions { display: grid; gap: 8px; }
+    .finish-actions .btn { width: 100%; }
     body[data-state="recording"] .s-idle, body[data-state="paused"] .s-idle { display: none; }
     .gps { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
     .gps svg { width: 14px; height: 14px; color: var(--volt); }
@@ -243,7 +255,32 @@
     .climb-row span:last-child { color: var(--ink-2); font-variant-numeric: tabular-nums; }
     .note { font-size: 13px; color: var(--ink-3); margin: 6px 0 0; }
     .detail-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
-    #detail-delete { grid-column: 1 / -1; }
+    #detail-delete, #detail-video { grid-column: 1 / -1; }
+
+    /* estudio de video */
+    .studio { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 16px; background: rgba(3, 5, 4, 0.78); }
+    .studio[hidden] { display: none; }
+    .studio-card { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; border-radius: 28px; padding: 22px; background: #0d1114; border: 1px solid var(--line-2); box-shadow: var(--shadow-lg); }
+    .studio-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+    .studio-head h2 { margin: 4px 0 0; font-family: var(--font-display); font-size: 30px; font-weight: 800; text-transform: uppercase; line-height: 1; }
+    .formats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .fmt { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 10px; border-radius: 18px; background: var(--surface-2); border: 1.5px solid var(--line-2); cursor: pointer; text-align: center; }
+    .fmt input { position: absolute; opacity: 0; }
+    .fmt:has(input:checked) { border-color: var(--volt); background: rgba(212, 255, 60, 0.08); }
+    .fmt i { display: block; border-radius: 6px; border: 2px solid currentColor; color: var(--ink-3); }
+    .fmt:has(input:checked) i { color: var(--volt); }
+    .fmt b { font-size: 14px; }
+    .fmt small { font-size: 12px; color: var(--ink-3); }
+    .studio-note { margin: 14px 0 0; font-size: 13px; color: var(--ink-3); line-height: 1.45; }
+    .studio-run { display: grid; justify-items: center; gap: 14px; }
+    #studio-preview { border-radius: 16px; background: #000; max-width: 100%; max-height: 52vh; }
+    .studio-bar { width: 100%; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+    .studio-bar span { display: block; height: 100%; width: 0; background: var(--volt); transition: width 0.2s; }
+    #studio-pct { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
+    #studio-video { width: 100%; max-height: 58vh; border-radius: 16px; background: #000; }
+    .studio-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    .studio-actions .btn.primary { grid-column: 1 / -1; }
+    .studio-err { color: #ff9a86; font-size: 14px; }
     .detail-actions .btn { padding: 0 12px; font-size: 14px; }
 
     /* recorrido 3D a pantalla completa */
@@ -288,6 +325,68 @@
 
     /* taller */
     .workshop { margin-top: 22px; }
+    .goal { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 12px; color: var(--ink-2); }
+    .goal label { display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+    .goal label[hidden] { display: none; }
+    .goal select, .goal input { height: 30px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); border-radius: 999px; color: var(--ink); font: 600 13px var(--font); padding: 0 10px; }
+    .goal input { width: 70px; text-align: center; font-variant-numeric: tabular-nums; }
+    .goal .goal-num span { padding-right: 6px; color: var(--ink-3); }
+    .goal-voice { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-3); font: 600 12px var(--font); cursor: pointer; }
+    .goal-voice .ico { width: 16px; height: 16px; }
+    .goal-voice[aria-pressed="true"] { color: var(--volt); border-color: rgba(212, 255, 60, 0.35); background: rgba(212, 255, 60, 0.08); }
+    .goal-voice[aria-pressed="false"] .wave { opacity: 0.15; }
+    body:not([data-state="idle"]) .goal { display: none; }
+    .coach { margin: 12px 0 0; padding: 14px 16px 15px; border-radius: var(--radius); background: linear-gradient(160deg, rgba(212, 255, 60, 0.09), rgba(255, 255, 255, 0.03) 60%); border: 1px solid rgba(212, 255, 60, 0.18); }
+    .coach.pop { animation: coach-pop 1.6s var(--ease); }
+    @keyframes coach-pop { 0% { transform: scale(0.97); box-shadow: 0 0 0 0 rgba(212, 255, 60, 0.6); } 40% { transform: scale(1.01); box-shadow: 0 0 0 10px rgba(212, 255, 60, 0); } 100% { transform: none; } }
+    .coach-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .coach-eyebrow { font-family: var(--font-display); font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--volt); }
+    .coach-goal { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .coach-split { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 0; }
+    .coach-split:empty { display: none; }
+    .coach-split div { display: grid; gap: 2px; }
+    .coach-split b { font-family: var(--font-display); font-size: 26px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .coach-split span { font-size: 11px; color: var(--ink-3); }
+    .goal-bar { height: 6px; margin: 12px 0 0; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+    .goal-bar[hidden] { display: none; }
+    .goal-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #b8ea1f, var(--volt)); box-shadow: 0 0 12px rgba(212, 255, 60, 0.4); transition: width 0.6s var(--ease); }
+    .coach-text { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+    .coach[data-status="atrasado"] .coach-eyebrow { color: var(--amber); }
+    .coach[data-status="logrado"] .coach-eyebrow::after { content: " · ¡logrado!"; }
+    .five { display: grid; gap: 6px; }
+    .five-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 0.9fr; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .five-row.head { background: none; border: 0; padding: 0 12px; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.08em; }
+    .five-row b { font-weight: 650; }
+    .five-row span { text-align: right; }
+    .five-row .best { color: var(--volt); }
+    .five-row small { display: block; color: var(--ink-3); font-size: 11px; }
+    .tips { margin: 0; padding: 14px 16px 14px 34px; border-radius: var(--radius); background: rgba(212, 255, 60, 0.06); border: 1px solid rgba(212, 255, 60, 0.16); display: grid; gap: 8px; font-size: 13.5px; line-height: 1.5; }
+    .tips li::marker { color: var(--volt); }
+    .split-pop { position: fixed; z-index: 8; left: 50%; top: calc(var(--safe-t) + 70px); width: min(440px, calc(100% - 24px)); transform: translateX(-50%); padding: 18px 20px 16px; border-radius: 26px; background: linear-gradient(165deg, rgba(30, 40, 12, 0.94), rgba(10, 13, 15, 0.95) 55%); border: 1px solid rgba(212, 255, 60, 0.35); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 60px rgba(212, 255, 60, 0.12); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: sp-in 0.6s var(--ease); overflow: hidden; }
+    .split-pop[hidden] { display: none; }
+    @keyframes sp-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.96); } to { opacity: 1; transform: translateX(-50%); } }
+    .sp-head { display: flex; justify-content: space-between; align-items: center; }
+    .sp-eyebrow { font-family: var(--font-display); font-size: 13px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--volt); }
+    .split-pop[data-status="atrasado"] .sp-eyebrow { color: var(--amber); }
+    .sp-x { width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: var(--ink-2); font-size: 14px; }
+    .sp-title { margin: 4px 0 12px; font-family: var(--font-display); font-size: 34px; font-weight: 800; line-height: 1; text-transform: uppercase; letter-spacing: 0.01em; }
+    .sp-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .sp-stats div { padding: 10px 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.06); display: grid; gap: 3px; }
+    .sp-stats b { font-family: var(--font-display); font-size: 32px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .sp-stats span { font-size: 11px; color: var(--ink-3); }
+    .sp-stats em { font-style: normal; font-size: 11px; font-weight: 700; }
+    .sp-stats em.up { color: var(--volt); }
+    .sp-stats em.down { color: var(--amber); }
+    .sp-bar { position: relative; height: 22px; margin: 12px 0 0; border-radius: 11px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+    .sp-bar[hidden] { display: none; }
+    .sp-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 11px; background: linear-gradient(90deg, #9fd300, var(--volt)); }
+    .sp-bar span { position: relative; display: block; padding: 0 10px; font-size: 11.5px; line-height: 22px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+    .sp-text { margin: 12px 0 2px; font-size: 14.5px; line-height: 1.5; }
+    .sp-timer { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+    .sp-timer i { display: block; height: 100%; background: var(--volt); opacity: 0.6; transform-origin: left; }
+    .sp-timer i.run { animation: sp-timer 20s linear forwards; }
+    @keyframes sp-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+    .import-help { margin: -4px 0 12px; font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
     .ws-level { border-top: 1px solid var(--line-2); padding: 12px 0; }
     .ws-level summary { cursor: pointer; font-family: var(--font-display); font-size: 18px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; list-style: none; display: flex; justify-content: space-between; }
     .ws-level summary::after { content: "+"; color: var(--volt); font-size: 20px; line-height: 1; }
@@ -378,7 +477,11 @@
     <div id="detail-stats"></div>
     <div id="detail-profile"></div>
     <div class="detail-actions">
-      <button class="btn primary" id="detail-fly" type="button">
+      <button class="btn primary" id="detail-video" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg>
+        Crear video
+      </button>
+      <button class="btn" id="detail-fly" type="button">
         <svg class="ico fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>
         Recorrido 3D
       </button>
@@ -420,7 +523,7 @@
       <div class="hero">
         <div class="hero-top">
           <span class="eyebrow"><i class="rec" aria-hidden="true"></i>
-            <span class="s-idle">Listo para salir</span><span class="s-rec">Grabando</span><span class="s-pause">En pausa</span>
+            <span class="s-idle">Listo para salir</span><span class="s-rec">Entrenando</span><span class="s-auto">Pausa automática</span><span class="s-pause">En pausa</span>
           </span>
           <span class="gps" title="Precisión GPS">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
@@ -443,24 +546,57 @@
         <div class="tile"><b id="m-alt" class="num">—</b><span>altitud m</span></div>
       </div>
 
+      <section class="coach" id="coach" hidden aria-live="polite">
+        <div class="coach-head">
+          <span class="coach-eyebrow" id="coach-title">Reporte cada 5 km</span>
+          <span class="coach-goal" id="coach-goal"></span>
+        </div>
+        <div class="coach-split" id="coach-split"></div>
+        <div class="goal-bar" id="goal-bar" hidden><i id="goal-fill"></i></div>
+        <p class="coach-text" id="coach-text"></p>
+      </section>
+
       <div class="controls">
-        <button class="ghost" id="btn-stop" type="button" hidden aria-label="Terminar y guardar">
+        <button class="ghost" id="btn-stop" type="button" hidden aria-label="Finalizar entrenamiento">
           <svg class="ico fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>
-          <span>Fin</span>
+          <span>Finalizar</span>
         </button>
         <button class="cta" id="btn-start" type="button">
           <svg class="fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>
           <span id="start-label">Iniciar</span>
         </button>
-        <button class="cta" id="btn-pause" type="button" hidden aria-label="Pausar">
+        <button class="cta" id="btn-pause" type="button" hidden aria-label="Pausar entrenamiento">
           <svg class="fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2"/></svg>
-          <span>Pausa</span>
+          <span>Pausar</span>
         </button>
       </div>
+      <p class="pause-hint" id="pause-hint">En pausa: el tiempo de entrenamiento no corre. Pulsa <b>Reanudar</b> para seguir o <b>Finalizar</b> para guardar.</p>
 
       <div class="weight">
         <label>Peso <input id="weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" aria-label="Peso en kilos para estimar calorías"> kg</label>
         <span>para calorías y potencia</span>
+      </div>
+
+      <div class="goal" id="goal-form">
+        <label class="goal-pick">Objetivo
+          <select id="goal-type" aria-label="Objetivo del entrenamiento">
+            <option value="none">Sin objetivo</option>
+            <option value="distance">Distancia</option>
+            <option value="speed">Velocidad promedio</option>
+            <option value="kcal">Calorías</option>
+            <option value="time">Tiempo pedaleando</option>
+          </select>
+        </label>
+        <label class="goal-num" id="goal-val-wrap" hidden><input id="goal-value" type="number" inputmode="decimal" aria-label="Meta"><span id="goal-unit">km</span></label>
+        <label class="goal-num" id="goal-dist-wrap" hidden>en <input id="goal-dist" type="number" min="1" max="500" step="1" inputmode="decimal" aria-label="Distancia para la meta de velocidad" placeholder="—"> km</label>
+        <button class="goal-voice" id="voice-toggle" type="button" aria-pressed="true">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          <span>Voz cada 5 km</span>
+        </button>
+        <button class="goal-voice" id="autopause-toggle" type="button" aria-pressed="true" title="Detiene el cronómetro cuando te detienes">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/></svg>
+          <span>Pausa automática</span>
+        </button>
       </div>
 
       <div class="rides-wrap">
@@ -468,10 +604,11 @@
           <h2>Historial</h2>
           <label class="import">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0l-4 4m4-4l4 4M5 15v4h14v-4"/></svg>
-            Importar GPX
-            <input type="file" id="import-input" accept=".gpx,application/gpx+xml">
+            Importar ride
+            <input type="file" id="import-input">
           </label>
         </div>
+        <p class="note import-help">Importa desde tu reloj o ciclocomputador en GPX, TCX o FIT: Garmin, Apple Watch (vía Salud o HealthFit), Wear OS, Samsung, Coros, Polar, Suunto y Wahoo.</p>
         <ul id="rides"></ul>
         <p class="empty" id="rides-empty">Aún no tienes rides. Pulsa Iniciar para grabar el primero.</p>
         <div id="workshop" class="workshop"></div>
@@ -508,6 +645,65 @@
     </div>
   </section>
 
+  <section class="studio" id="finish" hidden role="dialog" aria-modal="true" aria-labelledby="finish-title">
+    <div class="studio-card">
+      <div class="studio-head">
+        <div><span class="eyebrow">Entrenamiento en pausa</span><h2 id="finish-title">¿Finalizar entrenamiento?</h2></div>
+      </div>
+      <div class="finish-stats" id="finish-stats"></div>
+      <p class="finish-goal" id="finish-goal"></p>
+      <p class="finish-note" id="finish-note"></p>
+      <div class="finish-actions">
+        <button class="btn primary" id="finish-save" type="button">Finalizar y guardar</button>
+        <button class="btn" id="finish-resume" type="button">Reanudar entrenamiento</button>
+        <button class="btn danger" id="finish-discard" type="button">Descartar entrenamiento</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="studio" id="studio" hidden aria-label="Crear video del ride">
+    <div class="studio-card">
+      <div class="studio-head">
+        <div><span class="eyebrow">Video del ride</span><h2 id="studio-title">Crear video</h2></div>
+        <button class="icon-btn" id="studio-close" type="button" aria-label="Cerrar">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="studio-pick">
+        <div class="formats" role="radiogroup" aria-label="Formato">
+          <label class="fmt"><input type="radio" name="studio-format" value="vertical" checked><i style="width:27px;height:48px"></i><b>Vertical 9:16</b><small>Historias, Reels, TikTok</small></label>
+          <label class="fmt"><input type="radio" name="studio-format" value="horizontal"><i style="width:48px;height:27px;margin:10px 0"></i><b>Horizontal 16:9</b><small>YouTube, WhatsApp</small></label>
+        </div>
+        <p class="studio-note" id="studio-est"></p>
+        <div class="studio-actions"><button class="btn primary" id="studio-go" type="button">Crear video</button></div>
+        <p class="studio-err" id="studio-err" hidden></p>
+      </div>
+      <div class="studio-run" id="studio-run" hidden>
+        <canvas id="studio-preview" width="216" height="384"></canvas>
+        <div class="studio-bar"><span id="studio-bar"></span></div>
+        <span id="studio-pct">0 %</span>
+        <p class="studio-note">Mantén Rodada abierta y la pantalla encendida mientras se crea el video.</p>
+        <button class="btn" id="studio-cancel" type="button">Cancelar</button>
+      </div>
+      <div id="studio-done" hidden>
+        <video id="studio-video" controls playsinline loop></video>
+        <div class="studio-actions">
+          <button class="btn primary" id="studio-share" type="button">Compartir video</button>
+          <button class="btn" id="studio-save" type="button">Descargar</button>
+          <button class="btn" id="studio-again" type="button">Otro formato</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="split-pop" id="split-pop" hidden role="status" aria-live="assertive">
+    <div class="sp-head"><span class="sp-eyebrow" id="sp-eyebrow">Reporte 5 km</span><button class="sp-x" id="sp-close" type="button" aria-label="Cerrar reporte">✕</button></div>
+    <div class="sp-title" id="sp-title"></div>
+    <div class="sp-stats" id="sp-stats"></div>
+    <div class="sp-bar" id="sp-bar" hidden><i id="sp-fill"></i><span id="sp-goal"></span></div>
+    <p class="sp-text" id="sp-text"></p>
+    <div class="sp-timer"><i id="sp-timer"></i></div>
+  </div>
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>

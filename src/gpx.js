@@ -30,6 +30,12 @@ export function toGpx(points, { name = 'Ride' } = {}) {
 
 // Lee <trkpt> de un GPX. Sirve para archivos exportados por apps de ciclismo.
 // Es un lector simple: no interpreta todo XML, sólo los atributos y etiquetas de trkpt.
+// Valor numérico de un sensor (pulso, cadencia, potencia) dentro de las extensiones del punto.
+function sensor(re, body) {
+  const v = parseFloat(re.exec(body)?.[1]);
+  return Number.isFinite(v) ? v : null;
+}
+
 export function parseGpx(text) {
   const points = [];
   // Un trkpt es autocerrado (/>) o tiene cuerpo hasta su </trkpt>. El grupo lazy evita
@@ -50,6 +56,9 @@ export function parseGpx(text) {
       ele: eleRaw != null ? parseFloat(eleRaw) : null,
       t: timeRaw ? Date.parse(timeRaw) : null,
       acc: null,
+      hr: sensor(/<(?:\w+:)?(?:hr|heartrate)>([^<]+)</i, body),
+      cad: sensor(/<(?:\w+:)?cad(?:ence)?>([^<]+)</i, body),
+      pw: sensor(/<(?:\w+:)?(?:power|watts)>([^<]+)</i, body),
     });
   }
   return points;

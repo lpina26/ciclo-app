@@ -25,6 +25,8 @@ export class Recorder {
     }
     if (this.state === 'recording') return true;
     if (this.state === 'idle') this.points = [];
+    // tras una pausa, el primer punto abre un tramo nuevo: lo recorrido en pausa no cuenta
+    this.newSegment = this.points.length > 0;
     this.state = 'recording';
     this.watchId = navigator.geolocation.watchPosition(
       (pos) => this.#handle(pos),
@@ -66,6 +68,10 @@ export class Recorder {
       acc: c.accuracy ?? null,
       t: pos.timestamp,
     };
+    if (this.newSegment) {
+      point.seg = true;
+      this.newSegment = false;
+    }
     this.points.push(point);
     this.onPoint(point, this.points);
     if (this.points.length % DRAFT_EVERY === 0) this.onDraft(this.points);

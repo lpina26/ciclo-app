@@ -5,6 +5,8 @@ const EARTH_RADIUS_M = 6371000;
 
 export const MIN_STEP_M = 2;              // saltos menores son ruido de GPS
 export const MAX_ACCURACY_M = 30;         // puntos con peor precisión se descartan
+export const MAX_GAP_S = 300;             // un hueco mayor sin puntos se trata como pausa
+export const STILL_S = 10;                // sin avanzar más que esto, se considera detenido
 export const MOVING_KMH = 1.5;            // por debajo de esto no cuenta como movimiento
 export const CLIMB_THRESHOLD_M = 3;       // histéresis de altitud
 export const MAX_PLAUSIBLE_KMH = 100;     // velocidades imposibles se tratan como error
@@ -84,7 +86,48 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
     startedAt: null,
     endedAt: null,
     pointsUsed: 0,
+    avgHr: null,
+    maxHr: null,
+    avgCad: null,
+    measuredPowerW: null,
+    maxPowerW: null,
+    kcalSource: 'velocidad',
+    pausedMs: 0,
   };
+  // sensores del reloj o del ciclocomputador, si el archivo los trae
+  let hrSum = 0;
+  let hrN = 0;
+  let cadSum = 0;
+  let cadN = 0;
+  let pwJ = 0;
+  let pwS = 0;
+  let pwPrev = null;
+  for (const p of points) {
+    if (p.hr > 0) {
+      hrSum += p.hr;
+      hrN += 1;
+      result.maxHr = Math.max(result.maxHr ?? 0, p.hr);
+    }
+    if (p.cad > 0) {
+      cadSum += p.cad;
+      cadN += 1;
+    }
+    if (p.seg) pwPrev = null;
+    if (p.pw != null && p.pw >= 0) {
+      result.maxPowerW = Math.max(result.maxPowerW ?? 0, p.pw);
+      if (pwPrev && p.t > pwPrev.t) {
+        const dt = (p.t - pwPrev.t) / 1000;
+        if (dt <= 10) {
+          pwJ += pwPrev.pw * dt;
+          pwS += dt;
+        }
+      }
+      pwPrev = p;
+    }
+  }
+  if (hrN) result.avgHr = hrSum / hrN;
+  if (cadN) result.avgCad = cadSum / cadN;
+  if (pwS > 0) result.measuredPowerW = pwJ / pwS;
 
   let prev = null;       // último punto aceptado
   let ref = null;        // altitud de referencia para el filtro de desnivel
@@ -121,10 +164,27 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
       continue;
     }
 
+    // Pausa del usuario (o del reloj): se retoma desde aquí sin sumar el trayecto ni el tiempo detenido.
+    if (p.seg || (p.t - prev.t) / 1000 > MAX_GAP_S) {
+      if (p.t > prev.t) result.pausedMs += p.t - prev.t;
+      prev = p;
+      lastGoodT = p.t;
+      rejects = 0;
+      result.pointsUsed += 1;
+      accepted.push(p);
+      if (p.ele != null) ref = p.ele;
+      continue;
+    }
+
     const step = haversine(prev, p);
     // Con mala precisión, el movimiento menor al error del GPS es ruido, no avance.
     const noise = Math.max(MIN_STEP_M, Math.min(p.acc ?? 0, 20) * 0.5);
-    if (step < noise) continue;
+    if (step < noise) {
+      // Detenido (semáforo, cruce): pasado STILL_S sin avanzar, el reloj del tramo se mueve al presente
+      // para que ese tiempo muerto no se sume como movimiento al volver a pedalear.
+      if ((p.t - prev.t) / 1000 > STILL_S) prev = { ...prev, t: p.t };
+      continue;
+    }
 
     const dtS = (p.t - prev.t) / 1000;
     if (dtS <= 0) continue;
@@ -177,7 +237,8 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
 
   if (first && last) {
     result.elapsedMs = last.t - first.t;
-    result.kcalTotal = result.kcal + (weightKg * result.elapsedMs) / 3600000;
+    // el gasto en reposo se suma solo por el tiempo de entrenamiento, no por las pausas
+    result.kcalTotal = result.kcal + (weightKg * (result.elapsedMs - result.pausedMs)) / 3600000;
     result.startedAt = first.t;
     result.endedAt = last.t;
   }
@@ -210,6 +271,13 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
     result.avgPowerW = energyJ / timeS;
   }
   if (accN > 0) result.avgAccuracyM = accSum / accN;
+  // Con potencia medida, las kcal activas salen del trabajo real: 1 kJ en el pedal ≈ 1 kcal gastada
+  // (eficiencia muscular ~24 % compensa la conversión de 4,18 kJ por kcal).
+  if (pwS > 0 && pwJ > 0) {
+    result.kcal = pwJ / 1000;
+    result.kcalTotal = result.kcal + (weightKg * (result.elapsedMs - result.pausedMs)) / 3600000;
+    result.kcalSource = 'potencia';
+  }
   if (last && lastGoodT != null && last.t - lastGoodT <= STOPPED_AFTER_MS) {
     result.currentKmh = lastKmh;
   }
