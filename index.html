@@ -251,7 +251,7 @@
     body[data-mode="flyover"] .locate, body[data-mode="flyover"] .veil.top { display: none; }
     .fly {
       position: fixed; inset: 0; z-index: 7; pointer-events: none;
-      display: flex; flex-direction: column; justify-content: space-between;
+      display: flex; flex-direction: column; justify-content: flex-start; gap: 10px;
       padding: calc(14px + var(--safe-t)) 14px calc(14px + var(--safe-b));
     }
     .fly button, .fly input { pointer-events: auto; }
@@ -271,7 +271,7 @@
     .fly-photo[hidden] { display: none; }
     .fly-photo img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
     .fly-photo figcaption { position: absolute; left: 10px; bottom: 10px; font-size: 11px; font-weight: 650; padding: 4px 9px; border-radius: 999px; background: rgba(7, 9, 11, 0.75); color: var(--ink-2); }
-    .fly-bottom { display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px; border-radius: 999px; }
+    .fly-bottom { margin-top: auto; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px; border-radius: 999px; }
     .fly-play { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--volt); color: var(--volt-ink); box-shadow: 0 0 0 6px rgba(212, 255, 60, 0.12); }
     .fly-play svg { width: 24px; height: 24px; }
     #fly-scrub { flex: 1; min-width: 0; accent-color: var(--volt); height: 28px; }

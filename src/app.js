@@ -456,8 +456,8 @@ function setPlaying(on) {
   if (!fly) return;
   fly.playing = on;
   fly.last = 0;
-  els.flyIcoPlay.hidden = on;
-  els.flyIcoPause.hidden = !on;
+  els.flyIcoPlay.toggleAttribute('hidden', on);
+  els.flyIcoPause.toggleAttribute('hidden', !on);
   els.flyPlay.setAttribute('aria-label', on ? 'Pausar' : 'Reproducir');
   if (on && fly.p >= 1) fly.p = 0;
 }
