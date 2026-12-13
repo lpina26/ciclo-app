@@ -812,6 +812,7 @@ function stopRide() {
     endedAt: Date.now(),
     activeMs: Math.round(activeMs),
     metrics,
+    metricsV: 2,
     points,
     source: 'recorded',
     goal,
@@ -3489,6 +3490,18 @@ navigator.storage?.persist?.().catch(() => {});
 if (!localStorage.getItem('ciclo:awards-init')) {
   markAwardsSeen();
   localStorage.setItem('ciclo:awards-init', '1');
+}
+// Rides guardados con un cálculo anterior: se recalculan una vez con el actual
+// (por ejemplo, la versión que no contaba los tramos con la pantalla apagada).
+const METRICS_V = 2;
+for (const r of listRides()) {
+  if ((r.metricsV || 1) >= METRICS_V || !(r.points?.length > 1)) continue;
+  try {
+    r.metrics = rideMetrics(r, { weightKg });
+    if (!(r.activeMs >= r.metrics.movingMs)) r.activeMs = Math.round(r.metrics.movingMs);
+    r.metricsV = METRICS_V;
+    saveRide(r);
+  } catch { /* si falla, queda con sus km de antes */ }
 }
 renderRides();
 if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
