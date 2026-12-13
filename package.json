@@ -1,0 +1,14 @@
+{
+  "name": "ciclo-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "App de rides en bicicleta: grabación GPS, métricas y exportación GPX.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/metrics.test.js test/gpx.test.js test/store.test.js test/recorder.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}

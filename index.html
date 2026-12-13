@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a1015">
+  <meta name="description" content="Graba tus rides en bicicleta, mira tu recorrido sobre el mapa y exporta GPX.">
+  <title>Ciclo · Rides</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230a1015'/%3E%3Ccircle cx='9' cy='22' r='4.5' fill='none' stroke='%233be0a8' stroke-width='2.4'/%3E%3Ccircle cx='23' cy='22' r='4.5' fill='none' stroke='%233be0a8' stroke-width='2.4'/%3E%3Cpath d='M9 22l5-9h6l3 9M14 13l4 9' fill='none' stroke='%233be0a8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+  <style>
+    :root {
+      --bg: #0a1015;
+      --surface: rgba(16, 24, 31, 0.86);
+      --surface-solid: #10181f;
+      --line: rgba(255, 255, 255, 0.08);
+      --ink: #eef4f2;
+      --ink-2: #9fb0ad;
+      --ink-3: #66777a;
+      --accent: #3be0a8;
+      --accent-ink: #04221a;
+      --warn: #f5b942;
+      --danger: #ff6b6b;
+      --radius: 20px;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+      --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-t: env(safe-area-inset-top, 0px);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.4 var(--font);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 12px; }
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* mapa a pantalla completa */
+    #map { position: fixed; inset: 0; }
+    .maplibregl-ctrl-attrib { background: rgba(10, 16, 21, 0.7) !important; color: var(--ink-3) !important; }
+    .maplibregl-ctrl-attrib a { color: var(--ink-2) !important; }
+    .maplibregl-ctrl-group { background: var(--surface-solid) !important; border: 1px solid var(--line) !important; box-shadow: var(--shadow) !important; }
+    .maplibregl-ctrl-group button { background-color: transparent !important; }
+    /* los controles de zoom bajan para no quedar bajo la barra superior */
+    .maplibregl-ctrl-top-right { margin-top: 62px; }
+
+    /* barra superior */
+    .topbar {
+      position: fixed; top: calc(12px + var(--safe-t)); left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      pointer-events: none; z-index: 5;
+    }
+    .brand {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 14px 8px 10px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+      backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+      font-weight: 650; letter-spacing: 0.01em;
+    }
+    .brand svg { width: 26px; height: 26px; }
+    .pill {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+      backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+      font-size: 13px; color: var(--ink-2);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+    #status[data-kind="ok"] .dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(59, 224, 168, 0.18); }
+    #status[data-kind="wait"] .dot { background: var(--warn); animation: pulse 1.4s ease-in-out infinite; }
+    #status[data-kind="error"] .dot { background: var(--danger); }
+    #status[data-kind="idle"] .dot { background: var(--ink-3); }
+    @keyframes pulse { 50% { opacity: 0.25; } }
+
+    /* hoja inferior */
+    .sheet {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 4;
+      max-height: 58vh; display: flex; flex-direction: column;
+      background: var(--surface); border-top: 1px solid var(--line);
+      border-radius: var(--radius) var(--radius) 0 0;
+      box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4);
+      padding-bottom: var(--safe-b);
+    }
+    .grip { width: 40px; height: 5px; border-radius: 3px; background: var(--ink-3); margin: 10px auto 4px; opacity: 0.6; }
+    .live { padding: 4px 20px 0; }
+    .recover { margin: 10px 20px 0; padding: 14px; border-radius: 16px; background: rgba(245, 185, 66, 0.12); border: 1px solid rgba(245, 185, 66, 0.35); font-size: 14px; }
+    .recover p { margin: 0 0 10px; }
+    .recover-actions { display: flex; gap: 10px; }
+    .recover .btn { height: 40px; }
+    .metrics {
+      display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 10px;
+      padding: 8px 0 14px;
+    }
+    .metric b { display: block; font-size: clamp(22px, 7vw, 30px); font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+    .metric span { display: block; margin-top: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+    .metric.main b { color: var(--accent); }
+    .controls { display: flex; align-items: center; justify-content: center; gap: 18px; padding-bottom: 16px; }
+    .round {
+      width: 64px; height: 64px; border-radius: 50%;
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 13px; letter-spacing: 0.02em;
+      transition: transform 0.12s ease, filter 0.2s ease;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    }
+    .round:active { transform: scale(0.94); }
+    .round:disabled { opacity: 0.35; cursor: default; }
+    #btn-start { width: 88px; height: 88px; background: linear-gradient(160deg, #5cf0bd, #2cc98f); color: var(--accent-ink); font-size: 16px; }
+    #btn-start:hover { filter: brightness(1.06); }
+    #btn-pause { background: linear-gradient(160deg, #ffd27a, #f0a93a); color: #2a1a00; }
+    #btn-stop { background: linear-gradient(160deg, #ff8a8a, #e35151); color: #2a0606; }
+    .timer-chip {
+      min-width: 110px; text-align: center; font-size: 22px; font-weight: 650;
+      font-variant-numeric: tabular-nums; color: var(--ink);
+    }
+    .timer-chip small { display: block; font-size: 11px; font-weight: 500; color: var(--ink-3); letter-spacing: 0.08em; text-transform: uppercase; margin-top: 2px; }
+
+    .rides-wrap { border-top: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+    .rides-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 8px; }
+    .rides-head h2 { margin: 0; font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
+    .import {
+      display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--ink-2); font-size: 13px; cursor: pointer;
+    }
+    .import:hover { color: var(--ink); border-color: rgba(255,255,255,0.18); }
+    .import input { display: none; }
+    #rides { list-style: none; margin: 0; padding: 0 12px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .ride + .ride { margin-top: 4px; }
+    .ride-btn {
+      width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px;
+      padding: 12px 12px; border-radius: 14px; transition: background 0.15s ease;
+    }
+    .ride-btn:hover { background: rgba(255, 255, 255, 0.05); }
+    .ride-name { font-weight: 600; }
+    .ride-meta { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .empty { margin: 4px 20px 18px; color: var(--ink-3); font-size: 14px; }
+
+    /* detalle */
+    .detail {
+      position: fixed; top: calc(70px + var(--safe-t)); left: 12px; right: 12px; z-index: 6;
+      max-width: 440px; margin: 0 auto;
+      background: var(--surface-solid); border: 1px solid var(--line); border-radius: var(--radius);
+      box-shadow: var(--shadow); padding: 18px 18px 16px;
+      animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @keyframes rise { from { opacity: 0; transform: translateY(-8px); } }
+    .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .detail h3 { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.25; }
+    .icon-btn { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: rgba(255,255,255,0.06); flex: none; }
+    .icon-btn:hover { color: var(--ink); }
+    #detail-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 10px; margin: 16px 0; }
+    #detail-stats b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    #detail-stats span { font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
+    .detail-actions { display: flex; gap: 10px; }
+    .btn {
+      flex: 1; height: 44px; border-radius: 14px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background: rgba(255,255,255,0.07); color: var(--ink);
+    }
+    .btn.primary { background: var(--accent); color: var(--accent-ink); }
+    .btn.danger { color: var(--danger); }
+    .btn:hover { filter: brightness(1.1); }
+
+    /* aviso */
+    #toast {
+      position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translate(-50%, 12px);
+      max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 14px;
+      background: #f2f7f5; color: #0a1015; font-weight: 550; box-shadow: var(--shadow);
+      opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+      z-index: 9; text-align: center;
+    }
+    #toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (min-width: 900px) {
+      .sheet { left: 16px; right: auto; bottom: 16px; width: 400px; max-height: calc(100vh - 32px); border-radius: var(--radius); border: 1px solid var(--line); }
+      .detail { left: auto; right: 16px; width: 400px; }
+      .grip { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body data-state="idle">
+  <div id="map" role="region" aria-label="Mapa del recorrido"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="22" r="4.5" fill="none" stroke="#3be0a8" stroke-width="2.4"/><circle cx="23" cy="22" r="4.5" fill="none" stroke="#3be0a8" stroke-width="2.4"/><path d="M9 22l5-9h6l3 9M14 13l4 9" fill="none" stroke="#3be0a8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Ciclo
+    </div>
+    <div class="pill" id="status" data-kind="idle" aria-live="polite"><span class="dot"></span><span id="status-text">Listo</span></div>
+  </header>
+
+  <section class="detail" id="detail" hidden aria-labelledby="detail-name">
+    <div class="detail-head">
+      <h3 id="detail-name"></h3>
+      <button class="icon-btn" id="detail-close" type="button" aria-label="Cerrar detalle">✕</button>
+    </div>
+    <div id="detail-stats"></div>
+    <div class="detail-actions">
+      <button class="btn primary" id="detail-export" type="button">Exportar GPX</button>
+      <button class="btn danger" id="detail-delete" type="button">Eliminar</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="sheet" aria-label="Grabación y rides">
+    <div class="grip" aria-hidden="true"></div>
+    <div class="recover" id="recover" hidden role="alert">
+      <p id="recover-text"></p>
+      <div class="recover-actions">
+        <button class="btn primary" id="recover-yes" type="button">Recuperar</button>
+        <button class="btn" id="recover-no" type="button">Descartar</button>
+      </div>
+    </div>
+    <div class="live">
+      <div class="metrics">
+        <div class="metric main"><b id="m-dist" class="num">0,00</b><span>km</span></div>
+        <div class="metric"><b id="m-time" class="num">00:00</b><span>tiempo</span></div>
+        <div class="metric"><b id="m-speed" class="num">0,0</b><span>km/h</span></div>
+        <div class="metric"><b id="m-climb" class="num">0</b><span>m subida</span></div>
+      </div>
+      <div class="controls">
+        <button class="round" id="btn-start" type="button">Iniciar</button>
+        <button class="round" id="btn-pause" type="button" hidden aria-label="Pausar">Pausa</button>
+        <button class="round" id="btn-stop" type="button" hidden aria-label="Terminar y guardar">Fin</button>
+      </div>
+      <div style="text-align:center;margin:-8px 0 12px;font-size:12px;color:var(--ink-3)">Precisión GPS: <span id="m-acc" class="num">—</span></div>
+    </div>
+
+    <div class="rides-wrap">
+      <div class="rides-head">
+        <h2>Mis rides</h2>
+        <label class="import">
+          Importar GPX
+          <input type="file" id="import-input" accept=".gpx,application/gpx+xml">
+        </label>
+      </div>
+      <ul id="rides"></ul>
+      <p class="empty" id="rides-empty">Aún no tienes rides. Pulsa Iniciar para grabar el primero.</p>
+    </div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+  <script type="module" src="src/app.js"></script>
+  <script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js");</script>
+</body>
+</html>
