@@ -3618,6 +3618,18 @@ els.grip.addEventListener('click', () => {
   els.grip.setAttribute('aria-expanded', String(!collapsed));
 });
 
+// Logo: vuelve directo al inicio de entrenamiento desde cualquier detalle o desplazamiento.
+$('#brand').addEventListener('click', () => {
+  if (!els.detail.hidden) closeDetail();
+  if (els.sheet.classList.contains('collapsed')) {
+    els.sheet.classList.remove('collapsed');
+    els.grip.setAttribute('aria-expanded', 'true');
+  }
+  const body = els.sheet.querySelector('.sheet-body');
+  body?.scrollTo({ top: 0, behavior: 'smooth' });
+  $('#btn-start')?.focus({ preventScroll: true });
+});
+
 setControls('idle');
 setStatus('idle', 'Listo');
 onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio disponible', 5000));
