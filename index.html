@@ -191,7 +191,48 @@
     .cta:active, .ghost:active { transform: scale(0.94); }
     .cta:hover, .ghost:hover { filter: brightness(1.07); }
 
-    .weight { display: flex; justify-content: center; align-items: center; gap: 10px; margin: 14px 0 0; font-size: 12px; color: var(--ink-3); }
+    .weight { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 12px; color: var(--ink-3); }
+    .weight > span { display: none; }
+    .hrm-btn { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 14px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font: 600 12.5px var(--font); cursor: pointer; }
+    .hrm-btn .ico { width: 17px; height: 17px; color: #ff7a5c; }
+    .hrm-btn.on { border-color: rgba(255, 122, 92, 0.6); color: var(--ink); background: rgba(255, 122, 92, 0.12); }
+    .hrm-btn[hidden] { display: none; }
+    .tile.hr-live b { color: #ff9a7a; }
+    .tile.hr-live b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 3px 0; border-radius: 50%; background: #ff7a5c; animation: rec 1s infinite; }
+    .lv { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: middle; }
+    .lv b { width: 5px; height: 9px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); }
+    .lv b.on { background: #ff7a5c; }
+    .lv.big b { width: 14px; height: 7px; border-radius: 3px; }
+    .five-row small.five-eff { display: flex; align-items: center; margin-top: 3px; color: var(--ink-2); white-space: nowrap; font-size: 10.5px; }
+    .effort { padding: 14px; border-radius: 18px; background: linear-gradient(160deg, rgba(255, 122, 92, 0.1), rgba(255, 122, 92, 0.02) 60%), var(--surface-2); border: 1px solid var(--line); }
+    .effort-top { display: flex; align-items: center; gap: 14px; }
+    .effort-lv { display: flex; align-items: baseline; gap: 1px; }
+    .effort-lv b { font-family: var(--font-display); font-size: 46px; font-weight: 700; line-height: 0.9; color: #ff9a7a; }
+    .effort-lv span { font-size: 14px; color: var(--ink-3); }
+    .effort-main { display: grid; gap: 6px; }
+    .effort-main strong { font-family: var(--font-display); font-size: 21px; font-weight: 700; letter-spacing: 0.01em; }
+    .effort-main small { font-size: 12px; color: var(--ink-3); }
+    .effort-tip { margin: 12px 0 0; font-size: 13.5px; color: var(--ink); }
+    .effort-src { margin: 4px 0 0; font-size: 11.5px; color: var(--ink-3); }
+    .hr-card { margin: 12px 0 0; }
+    .hr-plot { position: relative; }
+    .hr-chart { display: block; width: 100%; height: auto; touch-action: pan-y; }
+    .hr-chart text { fill: var(--ink-3); font: 500 9.5px var(--font); }
+    .hr-chart text.zl { fill: var(--ink-2); font-weight: 650; }
+    .hr-chart .avg { stroke: rgba(255, 255, 255, 0.35); stroke-width: 1; stroke-dasharray: 3 4; }
+    .hr-chart .cross { stroke: rgba(255, 255, 255, 0.4); stroke-width: 1; }
+    .zones { display: grid; gap: 6px; margin: 10px 0 0; }
+    .zone-row { display: grid; grid-template-columns: 9.5em 1fr 4.6em; align-items: center; gap: 10px; font-size: 12.5px; }
+    .zone-row .zn { color: var(--ink-2); line-height: 1.2; }
+    .zone-row .zn b { color: var(--ink); }
+    .zone-row small { display: block; font-size: 10.5px; color: var(--ink-3); }
+    .zbar { height: 10px; border-radius: 0 4px 4px 0; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
+    .zbar i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+    .zone-row .zv { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
+    .zone-note { margin: 2px 0 0; font-size: 11.5px; color: var(--ink-3); }
+    .finish-effort { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+    .finish-effort:empty { display: none; }
+    .finish-effort b { color: #ff9a7a; }
     .weight label { display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); }
     .weight input { width: 66px; height: 30px; text-align: center; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); border-radius: 999px; color: var(--ink); font: 600 14px var(--font); font-variant-numeric: tabular-nums; }
     .weight input:focus { outline: 2px solid var(--volt); outline-offset: 2px; }
@@ -630,7 +671,7 @@
         <div class="tile"><b id="m-climb" class="num">0</b><span>m subida</span></div>
         <div class="tile"><b id="m-max" class="num">0,0</b><span>máx km/h</span></div>
         <div class="tile"><b id="m-kcal" class="num">0</b><span>kcal activas</span></div>
-        <div class="tile"><b id="m-alt" class="num">—</b><span>altitud m</span></div>
+        <div class="tile" id="tile-alt"><b id="m-alt" class="num">—</b><span id="m-alt-label">altitud m</span></div>
       </div>
 
       <section class="coach" id="coach" hidden aria-live="polite">
@@ -666,7 +707,11 @@
 
       <div class="weight">
         <label>Peso <input id="weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" aria-label="Peso en kilos para estimar calorías"> kg</label>
-        <span>para calorías y potencia</span>
+        <label>FC máx <input id="hrmax" type="number" min="120" max="230" step="1" inputmode="numeric" placeholder="190" aria-label="Frecuencia cardíaca máxima, para las zonas de esfuerzo"> lpm</label>
+        <button class="hrm-btn" id="hrm-btn" type="button" aria-label="Conectar pulsómetro Bluetooth">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M4 12h4l2-3 3 6 2-3h5"/></svg>
+          <span id="hrm-label">Pulsómetro</span>
+        </button>
       </div>
 
       <div class="goal" id="goal-form">
@@ -791,6 +836,7 @@
         <div><span class="eyebrow">Entrenamiento en pausa</span><h2 id="finish-title">¿Finalizar entrenamiento?</h2></div>
       </div>
       <div class="finish-stats" id="finish-stats"></div>
+      <p class="finish-effort" id="finish-effort"></p>
       <p class="finish-goal" id="finish-goal"></p>
       <p class="finish-note" id="finish-note"></p>
       <div class="finish-actions">

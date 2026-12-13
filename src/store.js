@@ -255,3 +255,22 @@ export function setAutoPause(on) {
     localStorage.setItem(AUTOPAUSE_KEY, on ? 'on' : 'off');
   } catch { /* nada */ }
 }
+
+// Frecuencia cardíaca máxima del rider (para las zonas de esfuerzo). Null si no la indicó.
+const HRMAX_KEY = 'ciclo:hrmax';
+
+export function getHrMax() {
+  try {
+    const v = Number(localStorage.getItem(HRMAX_KEY));
+    return v >= 120 && v <= 230 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setHrMax(v) {
+  try {
+    if (v) localStorage.setItem(HRMAX_KEY, String(v));
+    else localStorage.removeItem(HRMAX_KEY);
+  } catch { /* nada */ }
+}

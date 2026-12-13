@@ -1,6 +1,7 @@
 // Entrenamiento: reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones según el objetivo.
 // Funciones puras: se usan en vivo, en el detalle del ride y en el video.
 import { computeMetrics, haversine } from './metrics.js';
+import { rideEffort, intensityLevel } from './effort.js';
 
 // Distancia acumulada sin contar el trayecto durante una pausa.
 function trainingCum(points) {
@@ -45,7 +46,7 @@ export function spokenDuration(ms) {
  * Tramos de 5 km (o unitM): tiempo, tiempo en movimiento, km/h, kcal activas, subida y pulso.
  * El último tramo incompleto aparece si mide al menos 300 m (marcado como parcial).
  */
-export function splitReport(points, { unitM = SPLIT_M, weightKg } = {}) {
+export function splitReport(points, { unitM = SPLIT_M, weightKg, hrMax } = {}) {
   if (!points || points.length < 2) return [];
   const cum = trainingCum(points);
   const total = cum[cum.length - 1];
@@ -60,6 +61,9 @@ export function splitReport(points, { unitM = SPLIT_M, weightKg } = {}) {
     if (partial && distM < 300) break;
     const slice = points.slice(i0, i1 + 1);
     const m = computeMetrics(slice, weightKg ? { weightKg } : undefined);
+    const eff = rideEffort(slice, { hrMax });
+    const minutes = m.movingMs / 60000;
+    const intensity = minutes > 0 ? eff.score / minutes : 0;
     out.push({
       n: k + 1,
       fromKm: (k * unitM) / 1000,
@@ -71,6 +75,9 @@ export function splitReport(points, { unitM = SPLIT_M, weightKg } = {}) {
       kcal: m.kcal,
       climbM: m.climbM,
       avgHr: m.avgHr,
+      effort: eff.score,
+      intensity,
+      intensityLabel: intensity > 0 ? intensityLevel(intensity).label : null,
       partial,
     });
     i0 = i1;
@@ -179,7 +186,7 @@ export function recommend(goal, now, splits = []) {
 
 // Texto para la voz al cumplir cada tramo.
 export function splitVoice(split, rec) {
-  return `Kilómetro ${fmt(split.toKm)}. Últimos ${fmt(split.distM / 1000)} kilómetros en ${spokenDuration(split.movingMs || split.elapsedMs)}, a ${fmt(split.avgKmh, 1)} kilómetros por hora, ${fmt(split.kcal)} calorías. ${rec.short}`;
+  return `Kilómetro ${fmt(split.toKm)}. Últimos ${fmt(split.distM / 1000)} kilómetros en ${spokenDuration(split.movingMs || split.elapsedMs)}, a ${fmt(split.avgKmh, 1)} kilómetros por hora, ${fmt(split.kcal)} calorías.${split.intensityLabel ? ` Esfuerzo ${split.intensityLabel.toLowerCase()}.` : ''} ${rec.short}`;
 }
 
 /**

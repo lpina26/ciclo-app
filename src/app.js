@@ -6,6 +6,8 @@ import { LEVELS } from './workshop.js';
 import { renderRideVideo, FORMATS } from './studio.js';
 import { buildTimeline } from './cinema.js';
 import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
+import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES } from './effort.js';
+import { connectHrm, hasBluetooth } from './hrm.js';
 import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS } from './progress.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
@@ -17,7 +19,7 @@ import { Recorder } from './recorder.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
-  initStore, onStoreError, backupData, restoreBackup,
+  initStore, onStoreError, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
 import { shareCardBlob, shareFileName } from './share.js';
@@ -243,7 +245,7 @@ function speak(text) {
 }
 
 function resetCoach(points = []) {
-  liveSplits = splitReport(points, { weightKg }).filter((s) => !s.partial);
+  liveSplits = splitReport(points, { weightKg, hrMax: hrMaxFor({ hrMax }) }).filter((s) => !s.partial);
   announced = liveSplits.length;
 }
 
@@ -255,7 +257,7 @@ function renderCoach(m, points) {
   }
   // los tramos se recalculan solo al cruzar cada 5 km
   if (Math.floor(m.distanceM / SPLIT_M) > liveSplits.length) {
-    liveSplits = splitReport(points, { weightKg }).filter((s) => !s.partial);
+    liveSplits = splitReport(points, { weightKg, hrMax: hrMaxFor({ hrMax }) }).filter((s) => !s.partial);
   }
   const now = { distanceM: m.distanceM, movingMs: m.movingMs, kcal: m.kcal, avgKmh: m.avgKmh };
   const rec = recommend(goal, now, liveSplits);
@@ -316,7 +318,7 @@ function showSplitPop(s, prev, rec, pct) {
     $('#sp-fill').style.width = `${Math.min(100, pct * 100).toFixed(1)}%`;
     $('#sp-goal').textContent = `${fmtGoal(goal)} · ${Math.min(100, Math.round(pct * 100))} %`;
   }
-  $('#sp-text').textContent = rec.text;
+  $('#sp-text').textContent = `${s.intensityLabel ? `Esfuerzo del tramo: ${s.intensityLabel.toLowerCase()}. ` : ''}${rec.text}`;
   pop.hidden = false;
   const t = $('#sp-timer');
   t.classList.remove('run');
@@ -385,6 +387,8 @@ function persistDraft() {
 
 const recorder = new Recorder({
   onPoint(point, all) {
+    // pulso del pulsómetro Bluetooth, si hay una lectura reciente
+    if (liveHr && performance.now() - liveHr.at < 5000) point.hr = liveHr.bpm;
     resolveHidden(point);
     if (isMoving(point, all)) {
       lastMoveAt = performance.now();
@@ -539,6 +543,7 @@ function renderLive(points) {
   els.max.textContent = fmtNum(m.maxKmh);
   els.pace.textContent = fmtPace(m.paceMinPerKm);
   els.alt.textContent = m.currentEle != null ? Math.round(m.currentEle).toLocaleString('es-CL') : '—';
+  if (hrm) renderLiveHr();
   mapView.setTrack(points);
   renderCoach(m, points);
   if (restOn) {
@@ -629,6 +634,8 @@ function openFinish() {
   const r = goal.type !== 'none' && goal.value > 0
     ? recommend(goal, { distanceM: m.distanceM, movingMs: m.movingMs, kcal: m.kcal, avgKmh: m.avgKmh }, liveSplits)
     : null;
+  const ef = rideEffort(recorder.points, { hrMax: hrMaxFor({ hrMax }) });
+  $('#finish-effort').innerHTML = ef.score > 0 ? `${levelMeter(ef.level, 'lv big')}<span>Esfuerzo <b>${ef.label}</b> · ${ef.level}/5 · recuperación ~${ef.recoveryH} h</span>` : '';
   $('#finish-goal').textContent = r ? `${fmtGoal(goal)}. ${r.text.split('. ').slice(0, 2).join('. ')}` : '';
   const dead = Math.max(0, Date.now() - startedAt - trainMs);
   $('#finish-note').textContent = dead >= 60000 ? `Pausas y detenciones (${clockText(dead)}) no cuentan en tu tiempo ni en tu promedio.` : '';
@@ -1177,9 +1184,234 @@ $('#backup-input').addEventListener('change', (e) => {
   if (f) restoreFromFile(f);
 });
 
+// ---------- Nivel de esfuerzo y frecuencia cardíaca ----------
+// Una sola tonalidad (rojo pulso), de tenue a intensa según la zona. Siempre con su etiqueta Z1–Z5.
+const ZONE_COLORS = ['#7a3b32', '#a8473a', '#d65640', '#ff6a4a', '#ff9a7a'];
+const HR_LINE = '#ff7a5c';
+
+const levelMeter = (level, cls = 'lv') =>
+  `<i class="${cls}" aria-hidden="true">${[1, 2, 3, 4, 5].map((n) => `<b class="${n <= level ? 'on' : ''}"></b>`).join('')}</i>`;
+
+function effortFor(ride, m) {
+  return rideEffort(ride.points, { hrMax: hrMaxFor({ hrMax }), extra: m.extra ? { movingMs: m.extra.movingMs, kmh: m.extra.kmh } : null });
+}
+
+function effortHtml(ride, m) {
+  const e = effortFor(ride, m);
+  if (!(e.score > 0)) return '';
+  const src = e.source === 'pulso'
+    ? `Según tu pulso (FC máx. ${e.hrMax} lpm${hrMax ? '' : ', estimada'})`
+    : 'Estimado con velocidad, calorías y pendiente. Con pulso del reloj o un pulsómetro es más preciso.';
+  return `
+    <div class="sec-h">Nivel de esfuerzo</div>
+    <div class="effort" data-level="${e.level}">
+      <div class="effort-top">
+        <div class="effort-lv"><b>${e.level}</b><span>/5</span></div>
+        <div class="effort-main">
+          <strong>${e.label}</strong>
+          ${levelMeter(e.level, 'lv big')}
+          <small>Carga ${Math.round(e.score)} · recuperación ~${e.recoveryH} h</small>
+        </div>
+      </div>
+      <p class="effort-tip">${e.tip}</p>
+      <p class="effort-src">${src}</p>
+    </div>
+    ${e.source === 'pulso' ? hrChartHtml(ride, e) + zonesHtml(e) : ''}`;
+}
+
+// Gráfico de pulso a lo largo del recorrido, con las bandas de zona de fondo.
+function hrChartHtml(ride, e) {
+  const s = hrSeries(ride.points);
+  if (!s) return '';
+  const W = 400, H = 150, left = 26, right = 8, top = 10, bottom = 20;
+  const lo = Math.max(40, Math.floor((s.minHr - 8) / 10) * 10);
+  const hi = Math.ceil((s.maxHr + 6) / 10) * 10;
+  const xMax = Math.max(s.totalKm, 0.1);
+  const x = (km) => left + ((W - left - right) * km) / xMax;
+  const y = (hr) => top + (H - top - bottom) * (1 - (hr - lo) / (hi - lo));
+  const bands = ZONES.map((z, i) => {
+    const from = Math.max(lo, z.from * e.hrMax);
+    const to = Math.min(hi, (ZONES[i + 1]?.from ?? 1.2) * e.hrMax);
+    if (to <= lo || from >= hi) return '';
+    const y1 = y(to), y2 = y(from);
+    return `<rect x="${left}" y="${y1}" width="${W - left - right}" height="${y2 - y1}" fill="${ZONE_COLORS[i]}" opacity=".14"/>
+      ${y2 - y1 > 11 ? `<text x="${W - right - 3}" y="${(y1 + y2) / 2 + 3.5}" text-anchor="end" class="zl">Z${z.n}</text>` : ''}`;
+  }).join('');
+  const line = s.pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.km).toFixed(1)},${y(p.hr).toFixed(1)}`).join('');
+  const area = `${line}L${x(s.pts[s.pts.length - 1].km).toFixed(1)},${H - bottom}L${x(s.pts[0].km).toFixed(1)},${H - bottom}Z`;
+  const ticksY = [];
+  for (let v = lo; v <= hi; v += hi - lo > 60 ? 20 : 10) ticksY.push(v);
+  const stepKm = xMax > 60 ? 20 : xMax > 25 ? 10 : xMax > 10 ? 5 : xMax > 4 ? 2 : 1;
+  const ticksX = [];
+  for (let k = stepKm; k < xMax - stepKm * 0.3; k += stepKm) ticksX.push(k);
+  const peak = s.pts.reduce((b, p) => (p.hr > b.hr ? p : b), s.pts[0]);
+  const ya = y(e.avgHr);
+  return `
+    <div class="hr-card">
+      <div class="pf-head"><span>Frecuencia cardíaca</span><span>prom. ${Math.round(e.avgHr)} · máx. ${Math.round(s.maxHr)} lpm</span></div>
+      <div class="hr-plot">
+        <svg class="hr-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pulso a lo largo del recorrido: promedio ${Math.round(e.avgHr)}, máximo ${Math.round(s.maxHr)} latidos por minuto">
+          <defs><linearGradient id="hrg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${HR_LINE}" stop-opacity=".32"/><stop offset="1" stop-color="${HR_LINE}" stop-opacity="0"/></linearGradient></defs>
+          ${bands}
+          ${ticksY.map((v) => `<text x="${left - 5}" y="${y(v) + 3.5}" text-anchor="end">${v}</text>`).join('')}
+          ${ticksX.map((k) => `<text x="${x(k)}" y="${H - 5}" text-anchor="middle">${k} km</text>`).join('')}
+          <path d="${area}" fill="url(#hrg)"/>
+          <line class="avg" x1="${left}" x2="${W - right}" y1="${ya}" y2="${ya}"/>
+          <path d="${line}" fill="none" stroke="${HR_LINE}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+          <circle cx="${x(peak.km)}" cy="${y(peak.hr)}" r="4" fill="${HR_LINE}" stroke="#14181b" stroke-width="2"/>
+          <line class="cross" x1="0" x2="0" y1="${top}" y2="${H - bottom}" visibility="hidden"/>
+          <circle class="cross-dot" r="4" fill="${HR_LINE}" stroke="#14181b" stroke-width="2" visibility="hidden"/>
+          <rect class="hr-hit" x="${left}" y="0" width="${W - left - right}" height="${H}" fill="transparent"/>
+        </svg>
+        <div class="pg-tip hr-tip" hidden></div>
+      </div>
+    </div>`;
+}
+
+// Minutos en cada zona: barras horizontales con extremo redondeado, de Z5 a Z1.
+function zonesHtml(e) {
+  const total = e.zonesMs.reduce((a, b) => a + b, 0) + e.belowMs;
+  if (!(total > 0)) return '';
+  const maxMs = Math.max(...e.zonesMs, 1);
+  const rows = ZONES.map((z, i) => ({ z, ms: e.zonesMs[i], color: ZONE_COLORS[i] })).reverse().map(({ z, ms, color }) => {
+    const pct = Math.round((ms / total) * 100);
+    const lo = Math.round(z.from * e.hrMax);
+    const hi = z.n < 5 ? Math.round(ZONES[z.n].from * e.hrMax) - 1 : null;
+    return `<div class="zone-row">
+      <span class="zn"><b>Z${z.n}</b> ${z.label.slice(3)}<small>${hi ? `${lo}–${hi}` : `${lo}+`} lpm</small></span>
+      <span class="zbar"><i style="width:${ms > 0 ? Math.max(2, (ms / maxMs) * 100).toFixed(1) : 0}%;background:${color}"></i></span>
+      <span class="zv">${clockText(ms)}<small>${pct} %</small></span>
+    </div>`;
+  }).join('');
+  return `<div class="zones">${rows}${e.belowMs >= 60000 ? `<p class="zone-note">${clockText(e.belowMs)} bajo Z1 (rodando muy suave o en bajadas)</p>` : ''}</div>`;
+}
+
+// Tooltip con línea guía en el gráfico de pulso.
+function bindHrChart(root, ride) {
+  const svg = root.querySelector('.hr-chart');
+  if (!svg) return;
+  const s = hrSeries(ride.points);
+  const e = effortFor(ride, rideMetrics(ride, { weightKg }));
+  const W = 400, H = 150, left = 26, right = 8, top = 10, bottom = 20;
+  const lo = Math.max(40, Math.floor((s.minHr - 8) / 10) * 10);
+  const hi = Math.ceil((s.maxHr + 6) / 10) * 10;
+  const xMax = Math.max(s.totalKm, 0.1);
+  const tip = root.querySelector('.hr-tip');
+  const cross = svg.querySelector('.cross');
+  const dot = svg.querySelector('.cross-dot');
+  const plot = root.querySelector('.hr-plot');
+  const move = (ev) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((ev.clientX - r.left) / r.width) * W;
+    const km = Math.max(0, Math.min(xMax, ((vx - left) / (W - left - right)) * xMax));
+    let best = s.pts[0];
+    for (const p of s.pts) if (Math.abs(p.km - km) < Math.abs(best.km - km)) best = p;
+    const px = left + ((W - left - right) * best.km) / xMax;
+    const py = top + (H - top - bottom) * (1 - (best.hr - lo) / (hi - lo));
+    cross.setAttribute('x1', px);
+    cross.setAttribute('x2', px);
+    cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', px);
+    dot.setAttribute('cy', py);
+    dot.setAttribute('visibility', 'visible');
+    const z = zoneOf(best.hr, e.hrMax);
+    tip.innerHTML = `<b>${Math.round(best.hr)} lpm</b> <span>· km ${fmtNum(best.km)}</span><br><span>${z ? ZONES[z - 1].label : 'Bajo Z1'}</span>`;
+    const pr = plot.getBoundingClientRect();
+    tip.style.left = `${Math.min(Math.max((px / W) * r.width + r.left - pr.left, 80), pr.width - 80)}px`;
+    tip.style.top = `${Math.max((py / H) * r.height + r.top - pr.top - 8, 40)}px`;
+    tip.hidden = false;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    cross.setAttribute('visibility', 'hidden');
+    dot.setAttribute('visibility', 'hidden');
+  };
+  const hit = svg.querySelector('.hr-hit');
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', hide);
+}
+
+// FC máxima: la ingresa el rider; si no, se usa 190 (o la estimación por edad si algún día se pide).
+let hrMax = getHrMax();
+const hrMaxInput = $('#hrmax');
+hrMaxInput.value = hrMax || '';
+hrMaxInput.addEventListener('change', () => {
+  const v = Math.round(Number(hrMaxInput.value));
+  if (!hrMaxInput.value) {
+    hrMax = null;
+    setHrMax(null);
+    toast('FC máxima: se usará 190 lpm');
+  } else if (v >= 120 && v <= 230) {
+    hrMax = v;
+    setHrMax(v);
+    toast(`FC máxima: ${v} lpm`);
+  } else {
+    hrMaxInput.value = hrMax || '';
+    toast('Ingresa una FC máxima entre 120 y 230 lpm');
+    return;
+  }
+  if (openId) openRide(openId);
+});
+
+// Pulsómetro Bluetooth en vivo: el pulso se guarda en cada punto GPS y se ve en pantalla.
+let hrm = null;
+let liveHr = null; // {bpm, at}
+const hrmBtn = $('#hrm-btn');
+if (!hasBluetooth()) {
+  hrmBtn.hidden = true;
+}
+function renderLiveHr() {
+  const tile = $('#tile-alt');
+  const fresh = liveHr && performance.now() - liveHr.at < 8000;
+  tile.classList.toggle('hr-live', !!fresh);
+  if (fresh) {
+    const z = zoneOf(liveHr.bpm, hrMaxFor({ hrMax }));
+    $('#m-alt').textContent = liveHr.bpm;
+    $('#m-alt-label').textContent = z ? `lpm · Z${z}` : 'lpm';
+    tile.dataset.zone = z;
+  } else {
+    $('#m-alt-label').textContent = 'altitud m';
+    delete tile.dataset.zone;
+  }
+}
+hrmBtn.addEventListener('click', async () => {
+  if (hrm) {
+    hrm.disconnect();
+    hrm = null;
+    liveHr = null;
+    hrmBtn.classList.remove('on');
+    $('#hrm-label').textContent = 'Pulsómetro';
+    renderLiveHr();
+    return;
+  }
+  try {
+    hrm = await connectHrm({
+      onBpm(bpm) {
+        liveHr = { bpm, at: performance.now() };
+        renderLiveHr();
+      },
+      onLost() {
+        hrm = null;
+        liveHr = null;
+        hrmBtn.classList.remove('on');
+        $('#hrm-label').textContent = 'Pulsómetro';
+        renderLiveHr();
+        toast('Se desconectó el pulsómetro', 4000);
+      },
+    });
+    hrmBtn.classList.add('on');
+    $('#hrm-label').textContent = hrm.name;
+    toast(`Conectado: ${hrm.name}`);
+  } catch (err) {
+    hrm = null;
+    if (err.name !== 'NotFoundError') toast('No se pudo conectar el pulsómetro. Revisa que esté encendido y con Bluetooth.', 5000);
+  }
+});
+
 // Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
 function fiveKmHtml(ride, m) {
-  const splits = splitReport(ride.points, { weightKg });
+  const splits = splitReport(ride.points, { weightKg, hrMax: hrMaxFor({ hrMax }) });
   const tips = nextTraining(ride.goal, m, splits);
   if (!splits.length && !tips.length) return '';
   const fastest = Math.max(...splits.filter((s) => !s.partial).map((s) => s.avgKmh), 0);
@@ -1188,7 +1420,7 @@ function fiveKmHtml(ride, m) {
     const km = (v) => v.toLocaleString('es-CL', { maximumFractionDigits: 1 });
     const best = !s.partial && s.avgKmh === fastest && splits.length > 1;
     return `<div class="five-row">
-      <b>km ${km(s.fromKm)}–${km(s.toKm)}<small>+${Math.round(s.climbM)} m${hasHr && s.avgHr ? ` · ${Math.round(s.avgHr)} lpm` : ''}</small></b>
+      <b>km ${km(s.fromKm)}–${km(s.toKm)}<small>+${Math.round(s.climbM)} m${hasHr && s.avgHr ? ` · ${Math.round(s.avgHr)} lpm` : ''}</small>${s.intensityLabel ? `<small class="five-eff">${levelMeter(Math.max(1, Math.min(5, Math.round(s.intensity))))}${s.intensityLabel}</small>` : ''}</b>
       <span>${clockText(s.movingMs || s.elapsedMs)}</span>
       <span class="${best ? 'best' : ''}">${fmtNum(s.avgKmh)}</span>
       <span>${Math.round(s.kcal).toLocaleString('es-CL')}</span>
@@ -1560,7 +1792,8 @@ function openRide(id) {
        </svg>`
     : '';
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
-  els.detailProfile.innerHTML = legendHtml + profHtml + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
+  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
+  bindHrChart(els.detailProfile, ride);
   els.detail.hidden = false;
   renderPhotos(ride.id);
   mapView.setTrack(ride.points);
