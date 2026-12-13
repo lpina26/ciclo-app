@@ -21,6 +21,7 @@ import { mergeRides, mergeCandidates } from './merge.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
+import { saveVideo, listVideos, deleteVideo, deleteRideVideos } from './videos.js';
 import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
@@ -86,6 +87,7 @@ const els = {
   detailClose: $('#detail-close'),
   detailFly: $('#detail-fly'),
   detailPhotos: $('#detail-photos'),
+  detailVideos: $('#detail-videos'),
   photoInput: $('#photo-input'),
   fly: $('#fly'),
   flyName: $('#fly-name'),
@@ -1216,6 +1218,7 @@ $('#merge-box').addEventListener('click', async (e) => {
   if (!saveRide(ride)) { toast('No se pudo unir los rides', 4000); return; }
   await movePhotos(removedId, ride.id).catch(() => 0);
   deleteRide(removedId);
+  deleteRideVideos(removedId).catch(() => {});
   renderRides();
   openRide(ride.id);
   renderPhotos(ride.id);
@@ -3163,6 +3166,7 @@ async function openFlyover() {
   els.fly.hidden = false;
   els.detail.hidden = true;
   mapView.setTerrain(true);
+  mapView.setFlyMode(true);
   setPlaying(true);
   fly.raf = requestAnimationFrame(flyTick);
 }
@@ -3175,6 +3179,7 @@ function closeFlyover() {
   document.body.dataset.mode = '';
   els.fly.hidden = true;
   mapView.setTerrain(false);
+  mapView.setFlyMode(false);
   if (openId) openRide(openId);
 }
 
@@ -3220,9 +3225,28 @@ function closeStudio() {
   $('#studio').hidden = true;
 }
 
+// Muestra un video guardado en el estudio, sin volver a renderizarlo.
+function openSavedVideo(rec) {
+  const ride = getRide(rec.rideId);
+  if (!ride) return;
+  studio = { ride, result: { blob: rec.blob, fileName: rec.fileName } };
+  studio.url = URL.createObjectURL(rec.blob);
+  $('#studio-title').textContent = ride.name;
+  $('#studio-video').src = studio.url;
+  showStudioStep('done');
+  $('#studio').hidden = false;
+}
+
 async function startVideo() {
   if (!studio) return;
   const format = document.querySelector('input[name="studio-format"]:checked')?.value || 'vertical';
+  const rideId = studio.ride.id;
+  const saved = (await listVideos(rideId).catch(() => [])).find((v) => v.format === format);
+  if (saved && !confirm('Ya tienes este video guardado para este ride. ¿Quieres abrir el guardado en vez de crear otro?')) {
+    closeStudio();
+    openSavedVideo(saved);
+    return;
+  }
   const spec = FORMATS[format];
   const prev = $('#studio-preview');
   const scale = 384 / Math.max(spec.w, spec.h);
@@ -3268,6 +3292,10 @@ async function startVideo() {
     studio.url = URL.createObjectURL(result.blob);
     $('#studio-video').src = studio.url;
     showStudioStep('done');
+    // queda guardado en el ride: la próxima vez se abre sin volver a renderizar
+    saveVideo(rideId, { blob: result.blob, fileName: result.fileName, format, durationS: result.duration })
+      .then(() => { if (openId === rideId) renderVideos(rideId); })
+      .catch(() => toast('El video se creó, pero no se pudo guardar en el teléfono'));
   } catch (err) {
     if (!studio) return;
     showStudioStep('pick');
@@ -3278,6 +3306,33 @@ async function startVideo() {
   } finally {
     lock?.release?.().catch(() => {});
     if (studio) studio.abort = null;
+  }
+}
+
+// Lista de videos guardados del ride, en el detalle.
+async function renderVideos(rideId) {
+  const rows = await listVideos(rideId).catch(() => []);
+  if (rideId !== openId) return;
+  els.detailVideos.innerHTML = '';
+  for (const v of rows) {
+    const row = document.createElement('div');
+    row.className = 'vid-row';
+    const label = v.format === 'horizontal' ? 'Horizontal 16:9' : 'Vertical 9:16';
+    const when = new Date(v.createdAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' });
+    const secs = Math.round(v.durationS || 0);
+    const meta = when + (secs ? ' · ' + secs + ' s' : '') + ' · guardado';
+    row.innerHTML =
+      '<span class="vid-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg></span>' +
+      '<span class="vid-info"><b>' + label + ' · 1080p</b><small>' + meta + '</small></span>' +
+      '<button class="vid-go" type="button">Ver</button>' +
+      '<button class="vid-del" type="button" aria-label="Quitar video"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5h5v2M7 7l1 12.5h8L17 7"/></svg></button>';
+    row.querySelector('.vid-go').addEventListener('click', () => openSavedVideo(v));
+    row.querySelector('.vid-del').addEventListener('click', async () => {
+      if (!confirm('¿Quitar este video del ride? Tendrás que crearlo otra vez si lo quieres.')) return;
+      await deleteVideo(v.id);
+      renderVideos(rideId);
+    });
+    els.detailVideos.appendChild(row);
   }
 }
 
@@ -3352,6 +3407,7 @@ function openRide(id) {
   els.detailProfile.querySelector('.rpe-edit')?.addEventListener('click', () => openRpeDialog(ride.id));
   els.detail.hidden = false;
   renderPhotos(ride.id);
+  renderVideos(ride.id);
   mapView.setTrack(ride.points);
   mapView.setEnds(ride.points);
   const extras = showExtras(ride);
@@ -3485,6 +3541,7 @@ function removeOpen() {
   if (!openId) return;
   if (!confirm('¿Eliminar este ride? No se puede deshacer.')) return;
   deleteRidePhotos(openId).catch(() => {});
+  deleteRideVideos(openId).catch(() => {});
   deleteRide(openId);
   closeDetail();
   renderRides();

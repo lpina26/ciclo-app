@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bearingDeg, cumulativeM, cameraAt, nearestIndex, nearestIndexByTime, durationForKm } from '../src/flyover.js';
+import { bearingDeg, cumulativeM, cameraAt, nearestIndex, nearestIndexByTime, durationForKm, smoothCamera } from '../src/flyover.js';
 
 const T0 = Date.UTC(2026, 11, 13, 10, 0, 0);
 // 40 puntos hacia el norte, cada 50 m (≈ 0,00045° de latitud)
@@ -39,4 +39,12 @@ test('duración del video: 20 s mínimo, 60 s máximo', () => {
   assert.equal(durationForKm(0.5), 21);
   assert.equal(durationForKm(0), 20);
   assert.equal(durationForKm(100), 60);
+});
+
+test('smoothCamera: el rumbo cruza el norte por el camino corto y la vista se acerca al destino', () => {
+  const s = smoothCamera({ lat: 0, lon: 0, bearing: 350 }, { lat: 1, lon: 1, bearing: 10 }, 0.5);
+  assert.ok(Math.abs(((s.bearing - 0 + 540) % 360) - 180) < 1e-9 || s.bearing < 1 || s.bearing > 359, String(s.bearing));
+  assert.ok(Math.abs(s.lat - 0.5) < 1e-9 && Math.abs(s.lon - 0.5) < 1e-9);
+  const first = smoothCamera(null, { lat: 2, lon: 3, bearing: 90 });
+  assert.deepEqual(first, { lat: 2, lon: 3, bearing: 90 });
 });

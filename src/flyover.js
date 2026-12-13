@@ -96,3 +96,15 @@ export function nearestIndexByTime(points, t) {
 export function durationForKm(km) {
   return Math.min(60, Math.max(20, 20 + km * 2));
 }
+
+// Suaviza la cámara entre cuadros: el GPS mete ruido y, sin esto, la vista tiembla.
+// El rumbo se interpola por el camino corto (de 350° a 10° pasa por 0°, no por 180°).
+export function smoothCamera(prev, next, k = 0.18) {
+  if (!prev) return { lat: next.lat, lon: next.lon, bearing: next.bearing };
+  const d = ((next.bearing - prev.bearing + 540) % 360) - 180;
+  return {
+    lat: prev.lat + (next.lat - prev.lat) * k,
+    lon: prev.lon + (next.lon - prev.lon) * k,
+    bearing: (prev.bearing + d * k + 360) % 360,
+  };
+}

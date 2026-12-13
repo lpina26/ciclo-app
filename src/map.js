@@ -3,6 +3,9 @@
 // cambiar a un proveedor de teselas propio o comercial (ver docs/ARQUITECTURA.md).
 
 import { speedSegments } from './analysis.js';
+import { smoothCamera } from './flyover.js';
+
+const SAT_TILES = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];
 
 const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const EMPTY = { type: 'FeatureCollection', features: [] };
@@ -105,6 +108,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
 
   // Los datos que llegan antes de que el estilo cargue se guardan y se aplican al cargar.
   let ready = false;
+  let cam = null; // cámara suavizada de la vista 3D
   let pendingTrack = null;
   let pendingHere = null;
   let pendingEnds = null;
@@ -238,7 +242,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
             attribution: 'Relieve: Mapzen / AWS Open Data',
           });
         }
-        map.setTerrain(on ? { source: 'dem', exaggeration: 1.6 } : null);
+        map.setTerrain(on ? { source: 'dem', exaggeration: 1.3 } : null);
         if (map.setSky) {
           map.setSky(on ? {
             'sky-color': '#0b0f13',
@@ -249,12 +253,44 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
           } : {});
         }
       };
-      if (map.loaded()) apply();
-      else map.once('load', apply);
+      // 'load' ya pasó si el mapa cargó antes: se espera al primer 'idle' con el estilo listo
+      if (map.isStyleLoaded()) apply();
+      else map.once('idle', apply);
     },
-    // Coloca la cámara sobre un punto de la ruta, con rumbo y vista inclinada.
+    // Vista 3D: imagen satelital y relieve en lugar del mapa plano, y la línea más gruesa.
+    // Al salir vuelve el mapa de siempre.
+    setFlyMode(on) {
+      cam = null;
+      const apply = () => {
+        if (!map.getSource('dem')) {
+          map.addSource('dem', { type: 'raster-dem', tiles: DEM_TILES, encoding: 'terrarium', tileSize: 256, maxzoom: 13 });
+        }
+        if (!map.getSource('sat')) {
+          map.addSource('sat', { type: 'raster', tiles: SAT_TILES, tileSize: 256, maxzoom: 19, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' });
+          map.addLayer({ id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-contrast': 0.1, 'raster-saturation': 0.15, 'raster-brightness-max': 0.95 } }, 'track-casing');
+          map.addLayer({
+            id: 'relief',
+            type: 'hillshade',
+            source: 'dem',
+            paint: { 'hillshade-exaggeration': 0.3, 'hillshade-shadow-color': '#06140b', 'hillshade-highlight-color': '#fff6dc', 'hillshade-accent-color': '#0d2214' },
+          }, 'track-casing');
+        }
+        const vis = (id, v) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v);
+        vis('osm', on ? 'none' : 'visible');
+        vis('sat', on ? 'visible' : 'none');
+        vis('relief', on ? 'visible' : 'none');
+        map.setPaintProperty('track-line', 'line-width', on ? 8 : 5);
+        map.setPaintProperty('track-casing', 'line-width', on ? 13 : 9);
+        map.setPaintProperty('track-casing', 'line-opacity', on ? 0.8 : 0.55);
+      };
+      // 'load' ya pasó si el mapa cargó antes: se espera al primer 'idle' con el estilo listo
+      if (map.isStyleLoaded()) apply();
+      else map.once('idle', apply);
+    },
+    // Coloca la cámara sobre un punto de la ruta, con rumbo y vista inclinada. Suavizada entre cuadros.
     camera(c) {
-      map.jumpTo({ center: [c.lon, c.lat], bearing: c.bearing, pitch: 62, zoom: 16 });
+      cam = smoothCamera(cam, c);
+      map.jumpTo({ center: [cam.lon, cam.lat], bearing: cam.bearing, pitch: 56, zoom: 16 });
     },
     followHere(point) {
       map.easeTo({ center: [point.lon, point.lat], duration: 600 });

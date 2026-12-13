@@ -680,6 +680,17 @@
     /* fotos del ride */
     .photo-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 20px 0 10px; }
     .photo-head .sec-h { margin: 0; }
+    .vid-list { display: grid; gap: 8px; }
+    .vid-list:empty { display: none; }
+    .vid-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.08); }
+    .vid-row .vid-ico { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: rgba(212,255,60,0.12); color: #d4ff3c; }
+    .vid-row .vid-ico .ico { width: 20px; height: 20px; }
+    .vid-row .vid-info { min-width: 0; display: grid; gap: 2px; }
+    .vid-row .vid-info b { font-size: 15px; font-weight: 600; }
+    .vid-row .vid-info small { color: var(--ink-3); font-size: 12px; }
+    .vid-row .vid-go { margin-left: auto; flex: none; height: 36px; padding: 0 14px; border-radius: 12px; border: 0; background: #d4ff3c; color: #0b0f13; font-weight: 700; font-size: 13px; cursor: pointer; }
+    .vid-row .vid-del { flex: none; width: 36px; height: 36px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: transparent; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; }
+    .vid-row .vid-del .ico { width: 18px; height: 18px; }
     .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .ph { position: relative; margin: 0; border-radius: 14px; overflow: hidden; aspect-ratio: 1; background: var(--surface-2); }
     .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -978,6 +989,10 @@
         <input id="merge-mid" type="text" inputmode="decimal" placeholder="Ej: 2,65" autocomplete="off"></label>
       <ul></ul>
     </div>
+    <div class="photo-head">
+      <span class="sec-h">Videos del ride</span>
+    </div>
+    <div id="detail-videos" class="vid-list"></div>
     <div class="photo-head">
       <span class="sec-h">Fotos del ride</span>
       <label class="import">
