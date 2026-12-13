@@ -16,6 +16,7 @@ import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } f
 import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.js';
 import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
+import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
@@ -238,17 +239,46 @@ els.voice.addEventListener('click', () => {
   if (voiceOn) speak('Voz activada. Te aviso cada 5 kilómetros.');
 });
 
-function speak(text) {
-  if (!voiceOn || !('speechSynthesis' in window)) return;
+// Voz de los avisos: la que eligió el rider o, si no, la mejor en español latinoamericano.
+const VOICE_KEY = 'ciclo:voice-name';
+function currentVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  return pickVoice(speechSynthesis.getVoices(), localStorage.getItem(VOICE_KEY));
+}
+
+function speak(text, { force = false } = {}) {
+  if ((!voiceOn && !force) || !('speechSynthesis' in window)) return;
   try {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'es-CL';
-    const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith('es'));
+    const v = currentVoice();
+    u.lang = v ? v.lang.replace('_', '-') : 'es-419';
     if (v) u.voice = v;
     u.rate = 1.02;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   } catch { /* sin voz disponible */ }
+}
+
+function renderVoicePick() {
+  const sel = $('#voice-pick');
+  if (!sel || !('speechSynthesis' in window)) return;
+  const list = spanishVoices(speechSynthesis.getVoices());
+  $('#voice-row').hidden = list.length < 1;
+  const saved = localStorage.getItem(VOICE_KEY);
+  const auto = pickVoice(list, null);
+  sel.innerHTML = `<option value="">Automática${auto ? ` (${voiceLabel(auto)})` : ''}</option>`
+    + list.map((v) => `<option value="${v.name.replace(/"/g, '&quot;')}">${voiceLabel(v)}</option>`).join('');
+  sel.value = saved && list.some((v) => v.name === saved) ? saved : '';
+}
+if ('speechSynthesis' in window) {
+  renderVoicePick();
+  speechSynthesis.addEventListener?.('voiceschanged', renderVoicePick);
+  $('#voice-pick').addEventListener('change', (e) => {
+    if (e.target.value) localStorage.setItem(VOICE_KEY, e.target.value);
+    else localStorage.removeItem(VOICE_KEY);
+    speak('Kilómetro cinco. Vas a veinticinco kilómetros por hora.', { force: true });
+  });
+  $('#voice-test').addEventListener('click', () => speak('Kilómetro cinco. Vas a veinticinco kilómetros por hora.', { force: true }));
 }
 
 function resetCoach(points = []) {
