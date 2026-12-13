@@ -1,7 +1,10 @@
 // Punto de entrada: conecta la interfaz con grabación, métricas, mapa y almacenamiento.
-import { computeMetrics, formatDuration, fmtPace, DEFAULT_WEIGHT_KG } from './metrics.js';
+import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG } from './metrics.js';
 import { elevationPath } from './profile.js';
 import { splitsFor, detectClimbs } from './analysis.js';
+import { LEVELS } from './workshop.js';
+import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
+import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
 import { toGpx, parseGpx } from './gpx.js';
 import { Recorder } from './recorder.js';
 import {
@@ -47,6 +50,23 @@ const els = {
   detailShare: $('#detail-share'),
   detailDelete: $('#detail-delete'),
   detailClose: $('#detail-close'),
+  detailFly: $('#detail-fly'),
+  detailPhotos: $('#detail-photos'),
+  photoInput: $('#photo-input'),
+  fly: $('#fly'),
+  flyName: $('#fly-name'),
+  flyClose: $('#fly-close'),
+  flyPlay: $('#fly-play'),
+  flyIcoPlay: $('#fly-ico-play'),
+  flyIcoPause: $('#fly-ico-pause'),
+  flyScrub: $('#fly-scrub'),
+  flyKm: $('#fly-km'),
+  flyTime: $('#fly-time'),
+  flySpeed: $('#fly-speed'),
+  flyEle: $('#fly-ele'),
+  flyPhoto: $('#fly-photo'),
+  flyPhotoImg: $('#fly-photo-img'),
+  flyPhotoCap: $('#fly-photo-cap'),
   importInput: $('#import-input'),
   locate: $('#btn-locate'),
   toast: $('#toast'),
@@ -371,6 +391,155 @@ function climbsHtml(points) {
     </div>`).join('');
 }
 
+// --- fotos del ride ---------------------------------------------------------
+let photoUrls = [];
+const SOURCE_LABEL = { gps: 'En ruta', hora: 'Por hora' };
+
+async function renderPhotos(rideId) {
+  photoUrls.forEach((u) => URL.revokeObjectURL(u));
+  photoUrls = [];
+  const rows = await listPhotos(rideId);
+  if (rideId !== openId) return;
+  els.detailPhotos.innerHTML = '';
+  if (!rows.length) {
+    els.detailPhotos.innerHTML = '<p class="note" style="grid-column:1/-1">Agrega fotos del recorrido. Si tienen ubicación u hora, aparecen en el punto donde las tomaste.</p>';
+    return;
+  }
+  for (const r of rows) {
+    const url = URL.createObjectURL(r.blob);
+    photoUrls.push(url);
+    const fig = document.createElement('figure');
+    fig.className = 'ph';
+    fig.innerHTML = `<img alt="Foto del ride" src="${url}"><span>${SOURCE_LABEL[r.source] ?? 'Sin ubicar'}</span><button type="button" aria-label="Quitar foto"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    fig.querySelector('button').addEventListener('click', async () => {
+      if (!confirm('¿Quitar esta foto del ride?')) return;
+      await deletePhoto(r.id);
+      renderPhotos(rideId);
+    });
+    els.detailPhotos.appendChild(fig);
+  }
+  if (rows.some((r) => r.source == null)) {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.style.gridColumn = '1 / -1';
+    note.textContent = 'Las fotos "Sin ubicar" no aparecen en el recorrido 3D.';
+    els.detailPhotos.appendChild(note);
+  }
+}
+
+// velocidad instantánea por punto (km/h), suavizada en 5 puntos
+function pointSpeeds(points) {
+  const raw = new Array(points.length).fill(0);
+  for (let i = 1; i < points.length; i++) {
+    const dt = (points[i].t - points[i - 1].t) / 3600000;
+    if (dt > 0) raw[i] = Math.min(60, haversine(points[i - 1], points[i]) / 1000 / dt);
+  }
+  return raw.map((_, i) => {
+    const from = Math.max(0, i - 2), to = Math.min(raw.length, i + 3);
+    let sum = 0;
+    for (let j = from; j < to; j++) sum += raw[j];
+    return sum / (to - from);
+  });
+}
+
+// --- recorrido 3D -----------------------------------------------------------
+let fly = null;
+const clock = (ms) => {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+function setPlaying(on) {
+  if (!fly) return;
+  fly.playing = on;
+  fly.last = 0;
+  els.flyIcoPlay.hidden = on;
+  els.flyIcoPause.hidden = !on;
+  els.flyPlay.setAttribute('aria-label', on ? 'Pausar' : 'Reproducir');
+  if (on && fly.p >= 1) fly.p = 0;
+}
+
+function renderFly() {
+  if (!fly) return;
+  const c = cameraAt(fly.points, fly.cum, fly.p);
+  mapView.camera(c);
+  els.flyScrub.value = Math.round(fly.p * 1000);
+  els.flyKm.textContent = fmtNum(c.km, 2);
+  els.flyTime.textContent = clock(fly.points[c.index].t - fly.points[0].t);
+  els.flySpeed.textContent = Math.round(fly.speeds[Math.min(c.index, fly.speeds.length - 1)] ?? 0);
+  els.flyEle.textContent = c.ele != null ? Math.round(c.ele).toLocaleString('es-CL') : '—';
+  // Foto activa: la que está en el punto de la cámara (ventana de 6 % del recorrido)
+  const ph = fly.photos.find((x) => fly.p >= x.p && fly.p < x.p + 0.06);
+  if (ph && fly.shownId !== ph.id) {
+    fly.shownId = ph.id;
+    els.flyPhotoImg.src = ph.url;
+    els.flyPhotoCap.textContent = SOURCE_LABEL[ph.source] ?? '';
+    els.flyPhoto.hidden = false;
+  } else if (!ph && fly.shownId) {
+    fly.shownId = null;
+    els.flyPhoto.hidden = true;
+  }
+}
+
+function flyTick(now) {
+  if (!fly) return;
+  if (fly.playing && fly.last) {
+    fly.p = Math.min(1, fly.p + (now - fly.last) / fly.duration);
+    if (fly.p >= 1) setPlaying(false);
+  }
+  fly.last = now;
+  renderFly();
+  fly.raf = requestAnimationFrame(flyTick);
+}
+
+async function openFlyover() {
+  const ride = getRide(openId);
+  if (!ride || ride.points.length < 2) {
+    toast('Este ride no tiene recorrido suficiente para verlo en 3D');
+    return;
+  }
+  const cum = cumulativeM(ride.points);
+  const total = cum[cum.length - 1] || 1;
+  const photos = (await listPhotos(ride.id))
+    .filter((r) => r.idx != null)
+    .map((r) => ({ ...r, p: cum[r.idx] / total, url: URL.createObjectURL(r.blob) }));
+  fly = {
+    ride,
+    points: ride.points,
+    cum,
+    speeds: pointSpeeds(ride.points),
+    duration: durationForKm(total / 1000) * 1000,
+    p: 0,
+    playing: false,
+    last: 0,
+    raf: 0,
+    photos,
+    shownId: null,
+  };
+  els.flyName.textContent = ride.name;
+  els.flyPhoto.hidden = true;
+  document.body.dataset.mode = 'flyover';
+  els.fly.hidden = false;
+  els.detail.hidden = true;
+  mapView.setTerrain(true);
+  setPlaying(true);
+  fly.raf = requestAnimationFrame(flyTick);
+}
+
+function closeFlyover() {
+  if (!fly) return;
+  cancelAnimationFrame(fly.raf);
+  fly.photos.forEach((ph) => URL.revokeObjectURL(ph.url));
+  fly = null;
+  document.body.dataset.mode = '';
+  els.fly.hidden = true;
+  mapView.setTerrain(false);
+  if (openId) openRide(openId);
+}
+
 let openId = null;
 function openRide(id) {
   const ride = getRide(id);
@@ -410,6 +579,7 @@ function openRide(id) {
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
   els.detailProfile.innerHTML = legendHtml + profHtml + splitsHtml(ride.points) + climbsHtml(ride.points);
   els.detail.hidden = false;
+  renderPhotos(ride.id);
   mapView.setTrack(ride.points);
   mapView.setEnds(ride.points);
   mapView.fitTrack(ride.points);
@@ -466,6 +636,7 @@ async function shareOpen() {
 function removeOpen() {
   if (!openId) return;
   if (!confirm('¿Eliminar este ride? No se puede deshacer.')) return;
+  deleteRidePhotos(openId).catch(() => {});
   deleteRide(openId);
   closeDetail();
   renderRides();
@@ -506,6 +677,28 @@ els.recoverYes.addEventListener('click', recoverDraft);
 els.recoverNo.addEventListener('click', discardDraft);
 els.detailClose.addEventListener('click', closeDetail);
 els.detailShare.addEventListener('click', shareOpen);
+els.detailFly.addEventListener('click', openFlyover);
+els.flyClose.addEventListener('click', closeFlyover);
+els.flyPlay.addEventListener('click', () => setPlaying(!fly.playing));
+els.flyScrub.addEventListener('input', () => {
+  if (!fly) return;
+  fly.p = Number(els.flyScrub.value) / 1000;
+  fly.last = 0;
+  renderFly();
+});
+els.photoInput.addEventListener('change', async (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length || !openId) return;
+  const ride = getRide(openId);
+  if (!ride) return;
+  toast('Agregando fotos…', 2500);
+  const res = await addPhotos({ id: ride.id, startedAt: ride.startedAt, endedAt: ride.endedAt }, ride.points, files);
+  const ok = res.filter((r) => r.ok).length;
+  const bad = res.length - ok;
+  toast(bad ? `${ok} agregadas, ${bad} no se pudieron leer (${res.find((r) => !r.ok).reason})` : `${ok} foto${ok === 1 ? '' : 's'} agregada${ok === 1 ? '' : 's'}`, 4500);
+  renderPhotos(ride.id);
+});
 els.detailExport.addEventListener('click', exportOpen);
 els.detailDelete.addEventListener('click', removeOpen);
 els.importInput.addEventListener('change', (e) => {
@@ -515,7 +708,8 @@ els.importInput.addEventListener('change', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !els.detail.hidden) closeDetail();
+  if (e.key === 'Escape' && fly) closeFlyover();
+  else if (e.key === 'Escape' && !els.detail.hidden) closeDetail();
 });
 
 els.locate.addEventListener('click', () => locateMe());
@@ -533,3 +727,21 @@ showRecover();
 
 window.addEventListener('offline', () => toast('Sin conexión: el mapa usa las zonas que ya viste', 4000));
 window.addEventListener('online', () => toast('Conexión restablecida'));
+
+// --- taller: guías, averías en ruta, seguridad y cursos ----------------------
+function renderWorkshop() {
+  const root = document.getElementById('workshop');
+  if (!root) return;
+  const body = (lv) => {
+    if (lv.items) {
+      return lv.items.map((it) => `<div class="ws-item"><h4>${it.title}</h4><ol>${it.steps.map((s) => `<li>${s}</li>`).join('')}</ol>${it.tip ? `<p class="ws-tip">${it.tip}</p>` : ''}${it.videos ? `<ul class="ws-links">${it.videos.map((v) => `<li><a href="${v.url}" target="_blank" rel="noopener">${v.label}</a></li>`).join('')}</ul>` : ''}</div>`).join('');
+    }
+    if (lv.checklist) {
+      return `<ul class="ws-check">${lv.checklist.map((c) => `<li>${c}</li>`).join('')}</ul>`;
+    }
+    return `<ul class="ws-links">${lv.courses.map((c) => `<li><a href="${c.url}" target="_blank" rel="noopener">${c.title}</a><span>${c.provider}</span></li>`).join('')}</ul>`;
+  };
+  root.innerHTML = '<div class="photo-head"><span class="sec-h">Taller</span></div>'
+    + LEVELS.map((lv) => `<details class="ws-level"><summary>${lv.label}</summary>${body(lv)}</details>`).join('');
+}
+renderWorkshop();

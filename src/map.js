@@ -6,6 +6,8 @@ import { speedSegments } from './analysis.js';
 
 const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const EMPTY = { type: 'FeatureCollection', features: [] };
+// Relieve: teselas de altura en formato Terrarium (datos abiertos de Mapzen/AWS).
+const DEM_TILES = ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'];
 
 export function createMap(container, { maplibregl, center = [-70.6483, -33.4489], zoom = 13 }) {
   const map = new maplibregl.Map({
@@ -172,6 +174,37 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         duration: 1000,
         padding: phone ? { top: 80, bottom: Math.round(window.innerHeight * 0.66), left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
       });
+    },
+    // Activa el relieve 3D (exageración 1.6) y el cielo. Si la red no da el relieve, el mapa sigue plano.
+    setTerrain(on) {
+      const apply = () => {
+        if (!map.getSource('dem')) {
+          map.addSource('dem', {
+            type: 'raster-dem',
+            tiles: DEM_TILES,
+            encoding: 'terrarium',
+            tileSize: 256,
+            maxzoom: 13,
+            attribution: 'Relieve: Mapzen / AWS Open Data',
+          });
+        }
+        map.setTerrain(on ? { source: 'dem', exaggeration: 1.6 } : null);
+        if (map.setSky) {
+          map.setSky(on ? {
+            'sky-color': '#0b0f13',
+            'horizon-color': '#1a2129',
+            'fog-color': '#07090b',
+            'sky-horizon-blend': 0.6,
+            'horizon-fog-blend': 0.7,
+          } : {});
+        }
+      };
+      if (map.loaded()) apply();
+      else map.once('load', apply);
+    },
+    // Coloca la cámara sobre un punto de la ruta, con rumbo y vista inclinada.
+    camera(c) {
+      map.jumpTo({ center: [c.lon, c.lat], bearing: c.bearing, pitch: 62, zoom: 16 });
     },
     followHere(point) {
       map.easeTo({ center: [point.lon, point.lat], duration: 600 });
