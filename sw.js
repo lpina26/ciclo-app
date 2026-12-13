@@ -39,6 +39,7 @@ const SHELL = [
   './src/weather.js',
   './src/voice.js',
   './src/merge.js',
+  './src/videos.js',
   './fonts/barlow-condensed-latin-500-normal.woff2',
   './fonts/barlow-condensed-latin-600-normal.woff2',
   './fonts/barlow-condensed-latin-700-normal.woff2',
