@@ -230,7 +230,7 @@ export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibre
         sources: { osm: { type: 'raster', tiles: [OSM_TILES], tileSize: 256, maxzoom: 19 } },
         layers: [
           { id: 'bg', type: 'background', paint: { 'background-color': '#0b0f13' } },
-          { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -1, 'raster-brightness-min': 0.02, 'raster-brightness-max': 0.46, 'raster-contrast': 0.45, 'raster-opacity': 1 } },
+          { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -1, 'raster-brightness-min': 0, 'raster-brightness-max': 0.34, 'raster-contrast': 0.5, 'raster-opacity': 1 } },
         ],
       },
     });
@@ -246,7 +246,7 @@ export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibre
     ictx.drawImage(map.getCanvas(), 0, 0, w, h);
     // tinte propio: negro verdoso de Rodada sobre el gris del mapa
     ictx.globalCompositeOperation = 'multiply';
-    ictx.fillStyle = '#b9c9c0';
+    ictx.fillStyle = '#7d958c';
     ictx.fillRect(0, 0, w, h);
     ictx.globalCompositeOperation = 'source-over';
     const project = (lon, lat) => { const p = map.project([lon, lat]); return [p.x * k, p.y * k]; };
@@ -455,10 +455,10 @@ export async function achievementsCardBlob({ ride, m, items, heading = 'LOGROS' 
       if (it.img) ctx.drawImage(it.img, 72, y, s, s);
       ctx.fillStyle = '#f4f6f2';
       ctx.font = '700 60px "Barlow Condensed", "Arial Narrow", sans-serif';
-      ctx.fillText(it.title.toUpperCase().slice(0, 30), 72 + s + 36, y + s / 2 - 4);
+      ctx.fillText(fit(ctx, it.title.toUpperCase(), W - 72 - (72 + s + 36)), 72 + s + 36, y + s / 2 - 4);
       ctx.fillStyle = '#a7afa9';
       ctx.font = '500 30px Inter, system-ui, Arial, sans-serif';
-      ctx.fillText(it.desc.slice(0, 52), 72 + s + 36, y + s / 2 + 42);
+      wrap(ctx, it.desc, 72 + s + 36, y + s / 2 + 40, W - 72 - (72 + s + 36), 38, 2);
     }
     y += rowH;
   }
@@ -483,14 +483,27 @@ export async function achievementsCardBlob({ ride, m, items, heading = 'LOGROS' 
   });
 }
 
-function wrap(ctx, text, x, y, maxW, lh) {
+// Recorta el texto con "…" para que quepa en maxW (sin salirse de la tarjeta).
+function fit(ctx, text, maxW) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let t = String(text);
+  while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return t.trimEnd() + '…';
+}
+
+// Párrafo de hasta `max` líneas; la última se recorta con … si aún no cabe.
+function wrap(ctx, text, x, y, maxW, lh, max = 99) {
   const words = String(text).split(' ');
+  const lines = [];
   let line = '';
   for (const w of words) {
     const t = line ? line + ' ' + w : w;
-    if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); line = w; y += lh; } else line = t;
+    if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
   }
-  if (line) ctx.fillText(line, x, y);
+  if (line) lines.push(line);
+  const shown = lines.slice(0, max);
+  if (lines.length > max) shown[max - 1] = fit(ctx, shown[max - 1] + ' ' + lines.slice(max).join(' '), maxW);
+  shown.forEach((l, i) => ctx.fillText(l, x, y + i * lh));
 }
 
 // Medallero (9:16): todas las medallas ganadas en una grilla, con el total.
@@ -516,23 +529,30 @@ export async function medalBoardBlob({ items, earned, total, name }) {
   ctx.fillStyle = '#d4ff3c';
   ctx.beginPath(); ctx.roundRect(72, 420, Math.max(16, (W - 144) * (earned / Math.max(1, total))), 16, 8); ctx.fill();
   const list = items.slice(0, 15);
-  const cols = 3;
+  // pocos premios: medallas más grandes y centradas; muchos: grilla de 3 columnas
+  const n = list.length;
+  const cols = n <= 3 ? Math.max(1, n) : 3;
+  const size = n <= 2 ? 380 : n <= 3 ? 300 : n <= 6 ? 230 : 190;
   const cellW = (W - 144) / cols;
-  const cellH = 280;
+  const cellH = size + 90;
+  const rows = Math.ceil(n / cols);
+  const top = 500 + Math.max(0, (1380 - rows * cellH) / 2) * (n <= 6 ? 1 : 0);
   list.forEach((it, i) => {
-    const cx = 72 + (i % cols) * cellW + cellW / 2;
-    const y = 500 + Math.floor(i / cols) * cellH;
-    if (it.img) ctx.drawImage(it.img, cx - 95, y, 190, 190);
+    const inRow = Math.min(cols, n - Math.floor(i / cols) * cols);
+    const rowW = inRow * cellW;
+    const cx = 72 + (W - 144 - rowW) / 2 + (i % cols) * cellW + cellW / 2;
+    const y = top + Math.floor(i / cols) * cellH;
+    if (it.img) ctx.drawImage(it.img, cx - size / 2, y, size, size);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f4f6f2';
-    ctx.font = '700 34px "Barlow Condensed", "Arial Narrow", sans-serif';
-    ctx.fillText(it.title.toUpperCase().slice(0, 22), cx, y + 232);
+    ctx.font = `700 ${n <= 3 ? 44 : 34}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+    ctx.fillText(it.title.toUpperCase().slice(0, 26), cx, y + size + 52);
     ctx.textAlign = 'left';
   });
   if (items.length > list.length) {
     ctx.fillStyle = '#a7afa9';
     ctx.font = '600 32px Inter, system-ui, Arial, sans-serif';
-    ctx.fillText(`y ${items.length - list.length} más`, 72, 500 + 5 * cellH + 10);
+    ctx.fillText(`y ${items.length - list.length} más`, 72, top + rows * cellH + 40);
   }
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('sin imagen'))), 'image/png');
