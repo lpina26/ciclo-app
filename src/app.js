@@ -31,7 +31,7 @@ import {
   initStore, onStoreError, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
-import { shareCardBlob, achievementsCardBlob, shareFileName } from './share.js';
+import { shareCardBlob, achievementsCardBlob, medalBoardBlob, shareFileName } from './share.js';
 
 const $ = (sel) => document.querySelector(sel);
 const els = {
@@ -2016,13 +2016,14 @@ function awardsHtml(rides) {
   return `
     <div class="sec-h">Premios · ${earned.length} de ${AWARDS.length}</div>
     ${earned.length ? `<div class="aw-grid">${medals}</div>` : '<p class="empty">Tu primer premio llega con tu primer ride.</p>'}
-    ${earned.length > 8 ? `<button class="btn aw-all" type="button">Ver todos los premios</button>` : ''}
+    ${earned.length ? `<div class="aw-btns">${earned.length > 8 ? '<button class="btn aw-all" type="button">Ver todos</button>' : ''}<button class="btn aw-board" type="button">Compartir medallero</button></div>` : ''}
     ${nextHtml ? `<div class="aw-nexts"><span class="aw-nh">Próximos premios</span>${nextHtml}</div>` : ''}`;
 }
 
 function bindAwards(root) {
   root.querySelectorAll('.aw').forEach((b) => b.addEventListener('click', () => showAward(awardById(b.dataset.award), { rideId: b.dataset.ride, at: Number(b.dataset.at) })));
   root.querySelector('.aw-all')?.addEventListener('click', showAllAwards);
+  root.querySelector('.aw-board')?.addEventListener('click', (e) => shareMedalBoard(e.currentTarget));
 }
 
 // Vitrina completa: ganados y por ganar.
@@ -3431,12 +3432,27 @@ async function achievementsBlob(list, ride) {
   return achievementsCardBlob({ ride, m, items, heading: list.length === 1 ? (list[0].kind === 'special' && list[0].id === 'record' ? 'RÉCORD' : 'NUEVO PREMIO') : 'LOGROS' });
 }
 
+async function shareMedalBoard(btn) {
+  const earned = [...earnedAwards(listRides(), { best5k })].reverse();
+  if (!earned.length) { toast('Aún no tienes premios'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const items = await Promise.all(earned.map(async (e) => { const aw = awardById(e.id); return { img: await medalImage(aw), title: aw.title }; }));
+    await shareImage(await medalBoardBlob({ items, earned: earned.length, total: AWARDS.length }), 'medallero-rodada.png', 'Mi medallero en Rodada');
+  } catch {
+    toast('No se pudo crear la imagen', 4000);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function shareOpen() {
   const ride = getRide(openId);
   if (!ride) return;
   const n = rideAchievements(ride).length;
   const opt = $('#share-sheet [data-kind="logros"]');
   opt.hidden = !n;
+  $('#share-sheet [data-kind="board"]').hidden = !earnedAwards(listRides(), { best5k }).length;
   opt.querySelector('small').textContent = n === 1 ? '1 premio o récord de este ride' : `${n} premios y récords de este ride`;
   $('#share-sheet').hidden = false;
 }
@@ -3449,6 +3465,7 @@ $('#share-sheet').addEventListener('click', async (e) => {
   if (!ride) return;
   const kind = btn.dataset.kind;
   if (kind === 'video') { $('#share-sheet').hidden = true; openStudio(); return; }
+  if (kind === 'board') { await shareMedalBoard(btn); $('#share-sheet').hidden = true; return; }
   btn.disabled = true;
   try {
     const m = rideMetrics(ride, { weightKg });

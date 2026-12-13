@@ -523,6 +523,8 @@
     .award-actions { flex-wrap: wrap; }
     .share-sheet { position: fixed; inset: 0; z-index: 58; display: flex; align-items: flex-end; justify-content: center; background: rgba(5, 7, 8, 0.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
     .share-sheet[hidden] { display: none; }
+    .aw-btns { display: flex; gap: 8px; margin-top: 10px; }
+    .aw-btns .btn { flex: 1; width: auto; margin-top: 0; height: 38px; font-size: 13px; }
     .share-card { width: 100%; max-width: 520px; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 10px; }
     .share-head { display: flex; align-items: center; justify-content: space-between; }
     .share-head h2 { margin: 0; font: 700 26px var(--font-display, var(--font)); letter-spacing: .02em; }
@@ -1261,6 +1263,7 @@
       <button class="share-opt" type="button" data-kind="story"><i class="fr story"></i><span><b>Resumen · historia</b><small>9:16 para historias de Instagram, Facebook y WhatsApp</small></span></button>
       <button class="share-opt" type="button" data-kind="post"><i class="fr post"></i><span><b>Resumen · publicación</b><small>4:5 para el feed de Instagram, Facebook y X</small></span></button>
       <button class="share-opt" type="button" data-kind="logros"><i class="fr story medal"></i><span><b>Logros</b><small></small></span></button>
+      <button class="share-opt" type="button" data-kind="board"><i class="fr story medal"></i><span><b>Medallero</b><small>Todos tus premios en una historia</small></span></button>
       <button class="share-opt" type="button" data-kind="video"><i class="fr video"></i><span><b>Video 3D del recorrido</b><small>Reels, TikTok, Shorts o YouTube</small></span></button>
     </div>
   </section>

@@ -71,6 +71,52 @@ export function shareFileName(name) {
   return `${(name || 'ride').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'ride'}.png`;
 }
 
+// Mapa oscuro del recorrido (OpenStreetMap), del tamaño de la caja. Devuelve la imagen y cómo proyectar
+// cada punto sobre ella; null si no hay mapa o red (la tarjeta queda con fondo liso).
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibregl) {
+  if (!maplibregl || !(points?.length > 1)) return null;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${w}px;height:${h}px;pointer-events:none`;
+  document.body.appendChild(host);
+  let map;
+  try {
+    map = new maplibregl.Map({
+      container: host,
+      interactive: false,
+      attributionControl: false,
+      pixelRatio: 1,
+      fadeDuration: 0,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+      style: {
+        version: 8,
+        sources: { osm: { type: 'raster', tiles: [OSM_TILES], tileSize: 256, maxzoom: 19 } },
+        layers: [
+          { id: 'bg', type: 'background', paint: { 'background-color': '#0b0f13' } },
+          { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -1, 'raster-brightness-max': 0.55, 'raster-contrast': 0.3, 'raster-opacity': 0.9 } },
+        ],
+      },
+    });
+    let wLon = Infinity, sLat = Infinity, eLon = -Infinity, nLat = -Infinity;
+    for (const p of points) { wLon = Math.min(wLon, p.lon); eLon = Math.max(eLon, p.lon); sLat = Math.min(sLat, p.lat); nLat = Math.max(nLat, p.lat); }
+    await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('sin mapa')), 12000); map.once('load', () => { clearTimeout(t); res(); }); });
+    map.fitBounds([[wLon, sLat], [eLon, nLat]], { padding: Math.round(Math.min(w, h) * 0.12), duration: 0, maxZoom: 16 });
+    await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('sin mapa')), 12000); map.once('idle', () => { clearTimeout(t); res(); }); map.triggerRepaint(); });
+    const img = document.createElement('canvas');
+    img.width = w;
+    img.height = h;
+    img.getContext('2d').drawImage(map.getCanvas(), 0, 0, w, h);
+    const proj = (lon, lat) => { const p = map.project([lon, lat]); return [p.x, p.y]; };
+    const project = (pts) => speedSegments(pts).map((g) => { const [x1, y1] = proj(g.a[0], g.a[1]); const [x2, y2] = proj(g.b[0], g.b[1]); return { x1, y1, x2, y2, kmh: g.kmh }; });
+    return { img, segs: project(points) };
+  } catch {
+    return null;
+  } finally {
+    map?.remove();
+    host.remove();
+  }
+}
+
 // Fondo, brillo, marca y fecha: común a todas las tarjetas.
 function drawBase(ctx, W, H, at) {
   // fondo y brillo
@@ -142,7 +188,7 @@ const FONTS = () => Promise.all([
 ]).catch(() => {});
 
 // Dibuja la tarjeta en un canvas y devuelve un PNG. format: 'post' (4:5, publicaciones) o 'story' (9:16, historias).
-export async function shareCardBlob(ride, m, { weightKg, format = 'post' }) {
+export async function shareCardBlob(ride, m, { weightKg, format = 'post', withMap = true }) {
   await Promise.all([
     document.fonts.load('700 80px "Barlow Condensed"'),
     document.fonts.load('800 72px "Barlow Condensed"'),
@@ -165,8 +211,43 @@ export async function shareCardBlob(ride, m, { weightKg, format = 'post' }) {
   ctx.fillText(ride.name.toUpperCase().slice(0, 28), 72, 240);
 
   // recorrido
-  const box = { x: 72, y: 290, w: W - 144, h: story ? 1000 : 600 };
-  const segs = projectSegments(ride.points, box);
+  const box = { x: 72, y: 290, w: W - 144, h: story ? 1000 : 560 };
+  const snap = withMap ? await mapSnapshot(ride.points, box.w, box.h) : null;
+  let segs;
+  if (snap) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(box.x, box.y, box.w, box.h, 36);
+    ctx.clip();
+    ctx.drawImage(snap.img, box.x, box.y);
+    const fade = ctx.createLinearGradient(0, box.y + box.h - 140, 0, box.y + box.h);
+    fade.addColorStop(0, 'rgba(7,9,11,0)');
+    fade.addColorStop(1, 'rgba(7,9,11,0.55)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(box.x, box.y, box.w, box.h, 36);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = '500 20px Inter, system-ui, Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('© OpenStreetMap', box.x + box.w - 20, box.y + box.h - 18);
+    ctx.textAlign = 'left';
+    segs = snap.segs.map((g) => ({ x1: g.x1 + box.x, y1: g.y1 + box.y, x2: g.x2 + box.x, y2: g.y2 + box.y, kmh: g.kmh }));
+    // contorno oscuro para que la línea resalte sobre el mapa
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(4,10,14,0.85)';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    for (const g of segs) { ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); }
+    ctx.stroke();
+  } else {
+    segs = projectSegments(ride.points, box);
+  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.lineWidth = 14;
@@ -197,7 +278,7 @@ export async function shareCardBlob(ride, m, { weightKg, format = 'post' }) {
     const col = i % 2;
     const row = Math.floor(i / 2);
     const x = 72 + col * 480;
-    const y = (story ? 1400 : 960) + row * (story ? 150 : 120);
+    const y = (story ? 1400 : 930) + row * (story ? 150 : 132);
     ctx.fillStyle = '#a7afa9';
     ctx.font = '600 28px Inter, system-ui, Arial, sans-serif';
     ctx.fillText(st.label.toUpperCase(), x, y);
@@ -292,4 +373,50 @@ function wrap(ctx, text, x, y, maxW, lh) {
     if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); line = w; y += lh; } else line = t;
   }
   if (line) ctx.fillText(line, x, y);
+}
+
+// Medallero (9:16): todas las medallas ganadas en una grilla, con el total.
+// items: [{ img, title }] ordenados del más reciente al más antiguo.
+export async function medalBoardBlob({ items, earned, total, name }) {
+  await FONTS();
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  drawBase(ctx, W, H, Date.now());
+  ctx.fillStyle = '#d4ff3c';
+  ctx.font = '800 120px "Barlow Condensed", "Arial Narrow", sans-serif';
+  ctx.fillText('MEDALLERO', 72, 300);
+  ctx.fillStyle = '#f4f6f2';
+  ctx.font = '700 56px "Barlow Condensed", "Arial Narrow", sans-serif';
+  ctx.fillText(`${earned} DE ${total} PREMIOS${name ? ' · ' + name.toUpperCase() : ''}`.slice(0, 40), 72, 380);
+  // barra de progreso
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath(); ctx.roundRect(72, 420, W - 144, 16, 8); ctx.fill();
+  ctx.fillStyle = '#d4ff3c';
+  ctx.beginPath(); ctx.roundRect(72, 420, Math.max(16, (W - 144) * (earned / Math.max(1, total))), 16, 8); ctx.fill();
+  const list = items.slice(0, 15);
+  const cols = 3;
+  const cellW = (W - 144) / cols;
+  const cellH = 280;
+  list.forEach((it, i) => {
+    const cx = 72 + (i % cols) * cellW + cellW / 2;
+    const y = 500 + Math.floor(i / cols) * cellH;
+    if (it.img) ctx.drawImage(it.img, cx - 95, y, 190, 190);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f4f6f2';
+    ctx.font = '700 34px "Barlow Condensed", "Arial Narrow", sans-serif';
+    ctx.fillText(it.title.toUpperCase().slice(0, 22), cx, y + 232);
+    ctx.textAlign = 'left';
+  });
+  if (items.length > list.length) {
+    ctx.fillStyle = '#a7afa9';
+    ctx.font = '600 32px Inter, system-ui, Arial, sans-serif';
+    ctx.fillText(`y ${items.length - list.length} más`, 72, 500 + 5 * cellH + 10);
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('sin imagen'))), 'image/png');
+  });
 }
