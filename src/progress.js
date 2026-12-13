@@ -187,3 +187,38 @@ export function loadStatus(acute, chronic) {
   if (pct <= 0.3) return { key: 'alto', pct, label: 'Por encima', text: 'Estás entrenando más que tu promedio. Bien para progresar: cuida el sueño y la hidratación.' };
   return { key: 'muy-alto', pct, label: 'Muy por encima', text: 'Subiste mucho la carga de golpe. Los aumentos bruscos elevan el riesgo de lesión: intercala días suaves.' };
 }
+
+// ---------- Forma y frescura ----------
+// Condición física = promedio exponencial de la carga de 42 días; fatiga = el de 7 días; frescura = condición − fatiga.
+export function formSeries(rides, { now = Date.now(), days = 42, loadOf, warmup = 120 }) {
+  const span = days + warmup;
+  const today = dayStart(now);
+  const first = today - (span - 1) * DAY_MS;
+  const daily = new Array(span).fill(0);
+  for (const r of rides) {
+    const i = Math.round((dayStart(r.startedAt) - first) / DAY_MS);
+    if (i >= 0 && i < span) daily[i] += loadOf(r);
+  }
+  let fit = 0;
+  let fat = 0;
+  const out = [];
+  daily.forEach((load, i) => {
+    fit += (load - fit) / 42;
+    fat += (load - fat) / 7;
+    if (i >= warmup) out.push({ t: dayStart(first + i * DAY_MS + 3 * 3600000), load, fitness: fit, fatigue: fat, form: fit - fat });
+  });
+  return out;
+}
+
+/** Estado del día según la frescura relativa a la condición, con la sesión que conviene hoy. */
+export function formStatus(fitness, fatigue) {
+  if (!(fitness > 8)) {
+    return { key: 'inicio', label: 'Construyendo base', today: 'Rodaje cómodo', rpe: [3, 5], text: 'Aún hay pocos datos para medir tu forma. Suma salidas cómodas y constantes: es lo que más rinde al comienzo.' };
+  }
+  const r = (fitness - fatigue) / fitness;
+  if (r > 0.25) return { key: 'muy-fresco', r, label: 'Muy fresco', today: 'Fondo largo o test', rpe: [5, 8], text: 'Descansaste bastante: hoy es un gran día para un fondo largo o medir tus 5 km. Si sigues sin entrenar, empezarás a perder forma.' };
+  if (r > 0.05) return { key: 'fresco', r, label: 'Fresco', today: 'Intervalos o ride exigente', rpe: [7, 9], text: 'Llegas con energía: aprovecha para intervalos, cuestas o un ride exigente.' };
+  if (r > -0.1) return { key: 'equilibrado', r, label: 'Equilibrado', today: 'Rodaje con tramos de tempo', rpe: [5, 6], text: 'Carga y descanso en equilibrio: rodaje con algunos tramos a ritmo sostenido.' };
+  if (r > -0.3) return { key: 'cargado', r, label: 'Cargado', today: 'Rodaje suave', rpe: [3, 4], text: 'Vienes acumulando trabajo: hoy mejor un rodaje suave, de conversación cómoda.' };
+  return { key: 'fatiga', r, label: 'Fatiga alta', today: 'Descanso', rpe: [1, 2], text: 'Mucha fatiga acumulada: descansa o sal a pasear muy suave. El progreso se consolida al recuperar.' };
+}

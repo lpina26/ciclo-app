@@ -86,7 +86,8 @@ export function detectClimbs(points, { minGainM = 30, minLenM = 300, minGrade = 
         open = true;
         top = i;
       }
-    } else if (e[i] > e[top]) {
+    } else if (e[i] > e[top] + 1) {
+      // la cima avanza solo si sube de verdad: el ruido de altitud en un llano no alarga la subida
       top = i;
     } else if (e[top] - e[i] >= minGainM / 2) {
       // bajó lo suficiente desde la cima: la subida termina ahí

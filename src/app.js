@@ -9,7 +9,12 @@ import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
 import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES, rpeFromScore, rpeLevel, RPE_TEXT, clampRpe } from './effort.js';
 import { AWARDS, awardById, earnedAwards, newAwards, nextAwards } from './awards.js';
 import { connectHrm, hasBluetooth } from './hrm.js';
-import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad } from './progress.js';
+import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad, formSeries, formStatus } from './progress.js';
+import { monthKey, monthRange, monthName, suggestTargets, challengeProgress, paceFor } from './challenges.js';
+import { newBike, partsStatus, newAlerts } from './bike.js';
+import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } from './segments.js';
+import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.js';
+import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
@@ -391,6 +396,10 @@ const recorder = new Recorder({
     // pulso del pulsómetro Bluetooth, si hay una lectura reciente
     if (liveHr && performance.now() - liveHr.at < 5000) point.hr = liveHr.bpm;
     resolveHidden(point);
+    if (startedAt) {
+      liveSegmentsFeed(point);
+      feedFallSpeed(all);
+    }
     if (isMoving(point, all)) {
       lastMoveAt = performance.now();
       if (autoPaused) {
@@ -599,6 +608,7 @@ function startRide() {
   setStatus('wait', 'Buscando señal GPS…');
   keepAwake(true);
   hideRecover();
+  if (getSafety().fall) askMotionPermission().then(startFallDetection);
   toast(resuming ? 'Entrenamiento reanudado' : 'Entrenamiento iniciado');
   speak(resuming ? 'Entrenamiento reanudado.' : `Entrenamiento iniciado.${goal.type !== 'none' && goal.value > 0 ? ` ${fmtGoal(goal).replace('Meta:', 'Tu meta:').replace('km/h', 'kilómetros por hora').replace(/ km\b/, ' kilómetros')}.` : ''}`);
 }
@@ -651,6 +661,8 @@ function closeFinish() {
 }
 
 function discardRide() {
+  stopFallDetection();
+  liveSegs = null;
   recorder.stop();
   clearInterval(tickTimer);
   clearDraft();
@@ -672,6 +684,8 @@ function defaultName(date) {
 }
 
 function stopRide() {
+  stopFallDetection();
+  liveSegs = null;
   commitActive();
   setAutoPaused(false);
   const points = recorder.stop();
@@ -711,6 +725,8 @@ function stopRide() {
     openRide(ride.id);
     if (needsRpe(ride)) openRpeDialog(ride.id);
     else celebrateAwards(ride);
+    celebrateChallenges(ride);
+    bikeAlerts(ride);
   } else {
     // El borrador se conserva: el ride no se pierde aunque no quepa en el almacenamiento.
     toast('No se pudo guardar: el almacenamiento del navegador está lleno', 4500);
@@ -983,6 +999,7 @@ function discardDraft() {
 function renderRides() {
   const rides = listRides();
   renderProgress(rides);
+  renderCoachSections(rides);
   renderBackupInfo(rides);
   els.rides.innerHTML = '';
   els.ridesEmpty.hidden = rides.length > 0;
@@ -1113,7 +1130,8 @@ function renderProgress(rides) {
     </div>
     ${recHtml ? `<div class="sec-h">Récords personales</div><div class="pg-recs">${recHtml}</div>` : ''}`;
 
-  root.insertAdjacentHTML('beforeend', loadHtml(rides) + awardsHtml(rides));
+  root.insertAdjacentHTML('afterbegin', todayHtml(rides));
+  root.insertAdjacentHTML('beforeend', loadHtml(rides) + challengesHtml(rides) + awardsHtml(rides));
   bindLoad(root);
   bindAwards(root);
 
@@ -1837,6 +1855,565 @@ function rideAwardsHtml(ride) {
   }).join('')}</div>`;
 }
 
+// =====================================================================
+// Entrenador: forma del día, retos del mes, plan, segmentos, bici y seguridad
+// =====================================================================
+const readJson = (k, def) => {
+  try {
+    return JSON.parse(localStorage.getItem(k)) ?? def;
+  } catch {
+    return def;
+  }
+};
+const writeJson = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch { /* sin espacio */ }
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const kmTxt = (v) => v.toLocaleString('es-CL', { maximumFractionDigits: v < 100 ? 1 : 0 });
+
+// ---------- Hoy: forma y frescura + la sesión que toca ----------
+const FORM_KEYS = ['fatiga', 'cargado', 'equilibrado', 'fresco', 'muy-fresco'];
+function todayHtml(rides) {
+  const series = formSeries(rides, { loadOf: rideLoad });
+  const last = series[series.length - 1];
+  const st = formStatus(last.fitness, last.fatigue);
+  const plan = getPlan();
+  const ps = plan ? planStatus(plan, rides) : null;
+  const next = ps?.next;
+  const tired = st.key === 'fatiga' || st.key === 'cargado';
+  // posición en la escala de frescura: −40 % … +40 %
+  const pos = st.r == null ? 50 : Math.max(3, Math.min(97, 50 + (st.r / 0.4) * 50));
+  const idx = FORM_KEYS.indexOf(st.key);
+  return `
+    <div class="today" data-form="${st.key}">
+      <div class="today-h"><span class="eyebrow">Hoy · ${new Date().toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+      <div class="today-main">
+        <div>
+          <strong>${st.label}</strong>
+          <p>${st.text}</p>
+        </div>
+      </div>
+      ${st.key === 'inicio' ? '' : `
+      <div class="form-scale" role="img" aria-label="Frescura: ${st.label}">
+        <div class="form-track">${FORM_KEYS.map((k, i) => `<i class="${i === idx ? 'on' : ''}"></i>`).join('')}</div>
+        <b class="form-mark" style="left:${pos.toFixed(1)}%"></b>
+        <div class="form-labels"><span>Fatiga</span><span>Equilibrio</span><span>Fresco</span></div>
+      </div>
+      <div class="form-nums">
+        <span><b>${Math.round(last.fitness)}</b> condición</span>
+        <span><b>${Math.round(last.fatigue)}</b> fatiga</span>
+        <span><b>${last.form >= 0 ? '+' : '−'}${Math.abs(Math.round(last.form))}</b> frescura</span>
+      </div>`}
+      <div class="today-do">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4L19 6"/></svg>
+        <div>${next
+          ? `<b>Tu plan: ${next.title}${next.km ? ` de ${next.km} km` : ` · ${next.minutes} min`}</b><span>Esfuerzo ${next.rpe[0]}–${next.rpe[1]} · ${next.detail}</span>${tired && next.rpe[1] > 4 ? '<span class="today-warn">Hoy llegas cargado: muévela a mañana o hazla como rodaje suave.</span>' : ''}`
+          : `<b>Sugerido: ${st.today}</b><span>Esfuerzo ${st.rpe[0]}–${st.rpe[1]} de 10</span>`}</div>
+      </div>
+    </div>`;
+}
+
+// ---------- Retos del mes ----------
+function monthTargets(rides, key) {
+  const all = readJson('ciclo:challenges', {});
+  if (!all[key]) {
+    all[key] = suggestTargets(rides, key);
+    writeJson('ciclo:challenges', all);
+  }
+  return all[key];
+}
+const ring = (p, size = 58) => {
+  const r = 24;
+  const c = 2 * Math.PI * r;
+  return `<svg class="ring" viewBox="0 0 58 58" width="${size}" height="${size}" aria-hidden="true">
+    <circle cx="29" cy="29" r="${r}" class="ring-bg"/>
+    <circle cx="29" cy="29" r="${r}" class="ring-fg" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 29 29)"/></svg>`;
+};
+const challengeAward = (c) => ({
+  id: `ch-${c.key}-${c.id}`, tier: 'volt', icon: c.icon, value: c.target, unit: c.unit,
+  title: `Reto de ${monthName(c.key)}: ${c.verb(c.target).toLowerCase()}`, desc: `Cumpliste el reto de ${c.label.toLowerCase()} de ${monthName(c.key)}.`,
+});
+function challengesHtml(rides) {
+  const key = monthKey(Date.now());
+  const list = challengeProgress(rides, key, monthTargets(rides, key));
+  const { end } = monthRange(key);
+  const daysLeft = Math.max(0, Math.ceil((end - Date.now()) / 86400000));
+  const cards = list.map((c) => {
+    const ahead = c.current - paceFor(c.target, key);
+    const fmt = (v) => (c.id === 'km' ? kmTxt(v) : Math.round(v).toLocaleString('es-CL'));
+    const unitFor = (v) => (c.id === 'days' && Math.round(v) === 1 ? 'día' : c.unit);
+    const paceTxt = c.done ? '¡Cumplido!' : ahead >= 0 ? `${fmt(ahead)} ${unitFor(ahead)} sobre el ritmo` : `${fmt(-ahead)} ${unitFor(-ahead)} bajo el ritmo`;
+    return `<div class="ch${c.done ? ' done' : ''}">
+      <div class="ch-ring">${c.done ? medalSvg(challengeAward(c), { size: 58 }) : ring(c.progress)}${c.done ? '' : `<b>${Math.round(c.progress * 100)}%</b>`}</div>
+      <div class="ch-t"><small>${c.label}</small><strong>${c.verb(c.target)}</strong><span>${fmt(c.current)} de ${fmt(c.target)} ${c.unit} · <em class="${c.done || ahead >= 0 ? 'up' : 'down'}">${paceTxt}</em></span></div>
+    </div>`;
+  }).join('');
+  const past = pastChallengeMedals(rides);
+  return `
+    <div class="sec-h">Retos de ${monthName(key)} <span class="sec-note">quedan ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}</span></div>
+    <div class="chs">${cards}</div>
+    ${past.length ? `<div class="ch-past"><span class="aw-nh">Retos cumplidos</span><div class="aw-row">${past.map((a) => `<div class="aw small" title="${esc(a.title)}">${medalSvg(a, { size: 48 })}<span>${monthName(a.key).slice(0, 3)} ${a.key.slice(2, 4)}</span></div>`).join('')}</div></div>` : ''}`;
+}
+function pastChallengeMedals(rides) {
+  const all = readJson('ciclo:challenges', {});
+  const cur = monthKey(Date.now());
+  const out = [];
+  for (const key of Object.keys(all).sort().reverse()) {
+    if (key === cur) continue;
+    for (const c of challengeProgress(rides, key, all[key])) if (c.done) out.push({ ...challengeAward(c), key });
+  }
+  return out;
+}
+// Al guardar un ride: ¿completó algún reto del mes?
+function celebrateChallenges(ride) {
+  const rides = listRides();
+  const key = monthKey(ride.startedAt);
+  if (key !== monthKey(Date.now())) return;
+  const t = monthTargets(rides, key);
+  const before = challengeProgress(rides.filter((r) => r.id !== ride.id), key, t);
+  const after = challengeProgress(rides, key, t);
+  const fresh = after.filter((c, i) => c.done && !before[i].done);
+  fresh.forEach((c) => {
+    const a = challengeAward(c);
+    awardQueue.push({ award: a, opts: { rideId: ride.id, at: ride.startedAt, fresh: true, idx: 0, total: 1 } });
+  });
+  if (fresh.length && $('#award').hidden) {
+    const first = awardQueue.shift();
+    showAward(first.award, first.opts);
+  }
+  if (fresh.length) speak(`¡Reto cumplido! ${fresh.map((c) => c.verb(c.target)).join('. ')}.`);
+}
+
+// ---------- Plan de entrenamiento ----------
+const getPlan = () => readJson('ciclo:plan', null);
+const SESSION_ICON = { suave: 'bike', fondo: 'road', tempo: 'flame', intervalos: 'bolt', cuestas: 'mountain', sprints: 'bolt', objetivo: 'trophy' };
+function planHtml(rides) {
+  const plan = getPlan();
+  if (!plan) {
+    return `
+      <div class="sec-h">Plan de entrenamiento</div>
+      <p class="sec-lead">Elige un objetivo y Rodada arma tus semanas según tu nivel actual, con progresión y descanso.</p>
+      <div class="plan-goals">${PLAN_GOALS.map((g) => `
+        <button class="plan-goal" type="button" data-goal="${g.id}">
+          <b>${g.title}</b><span>${g.desc}</span><small>${g.weeks} semanas</small>
+        </button>`).join('')}</div>`;
+  }
+  const g = goalById(plan.goalId);
+  const st = planStatus(plan, rides);
+  if (st.finished) {
+    const done = st.weeks.reduce((a, w) => a + w.sessions.filter((s) => s.done).length, 0);
+    const total = st.weeks.reduce((a, w) => a + w.sessions.length, 0);
+    return `<div class="sec-h">Plan de entrenamiento</div>
+      <div class="plan done"><strong>Terminaste "${g.title}"</strong><p>Cumpliste ${done} de ${total} sesiones. ¡Buen trabajo! Elige un nuevo objetivo para seguir progresando.</p>
+      <button class="btn primary plan-new" type="button">Elegir nuevo objetivo</button></div>`;
+  }
+  const w = st.current;
+  const wkDone = w.sessions.filter((s) => s.done).length;
+  const totalDone = st.weeks.reduce((a, x) => a + x.sessions.filter((s) => s.done).length, 0);
+  const total = st.weeks.reduce((a, x) => a + x.sessions.length, 0);
+  return `
+    <div class="sec-h">Plan de entrenamiento</div>
+    <div class="plan">
+      <div class="plan-h">
+        <div><strong>${g.title}</strong><span>Semana ${w.n} de ${st.weeks.length} · ${w.focus}</span></div>
+        ${ring(totalDone / total, 46)}
+      </div>
+      <div class="plan-weeks" aria-hidden="true">${st.weeks.map((x, i) => `<i class="${i < st.index ? (x.done ? 'ok' : 'past') : i === st.index ? 'cur' : ''}${x.recovery ? ' rec' : ''}"></i>`).join('')}</div>
+      <ul class="plan-ses">${w.sessions.map((s) => `
+        <li class="${s.done ? 'done' : ''}">
+          <button type="button" class="ps-btn" aria-expanded="false">
+            <span class="ps-check">${s.done ? '<svg class="ico" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></svg>' : ''}</span>
+            <span class="ps-t"><b>${s.title}</b><small>${s.km ? `${s.km} km` : `${s.minutes} min`} · esfuerzo ${s.rpe[0]}–${s.rpe[1]}</small></span>
+          </button>
+          <p class="ps-d" hidden>${s.detail}${s.rideId ? ' <a href="#" class="ps-ride" data-ride="' + s.rideId + '">Ver ride</a>' : ''}</p>
+        </li>`).join('')}</ul>
+      <div class="plan-f"><span>${wkDone} de ${w.sessions.length} esta semana</span><button class="link plan-quit" type="button">Dejar el plan</button></div>
+    </div>`;
+}
+function bindPlan(root) {
+  root.querySelectorAll('.plan-goal').forEach((b) => b.addEventListener('click', () => {
+    const rides = listRides();
+    const plan = { goalId: b.dataset.goal, start: weekMonday(Date.now()), base: baseFrom(rides) };
+    writeJson('ciclo:plan', plan);
+    const g = goalById(plan.goalId);
+    toast(`Plan iniciado: ${g.title}`);
+    speak(`Plan iniciado: ${g.title}. ${g.weeks} semanas.`);
+    renderRides();
+  }));
+  root.querySelectorAll('.ps-btn').forEach((b) => b.addEventListener('click', () => {
+    const d = b.nextElementSibling;
+    d.hidden = !d.hidden;
+    b.setAttribute('aria-expanded', String(!d.hidden));
+  }));
+  root.querySelectorAll('.ps-ride').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    openRide(a.dataset.ride);
+  }));
+  const quit = root.querySelector('.plan-quit');
+  quit?.addEventListener('click', () => {
+    if (!quit.dataset.armed) {
+      quit.dataset.armed = '1';
+      quit.textContent = 'Toca otra vez para dejarlo';
+      return;
+    }
+    localStorage.removeItem('ciclo:plan');
+    toast('Plan terminado');
+    renderRides();
+  });
+  root.querySelector('.plan-new')?.addEventListener('click', () => {
+    localStorage.removeItem('ciclo:plan');
+    renderRides();
+  });
+}
+
+// ---------- Segmentos propios ----------
+const segNames = () => readJson('ciclo:segnames', {});
+const effortMemo = new Map();
+let boardMemo = { key: '', board: [] };
+function segBoard(rides = listRides()) {
+  const key = rides.map((r) => `${r.id}:${r.points.length}`).join('|');
+  if (boardMemo.key !== key) {
+    const segs = buildSegments(rides);
+    const board = segmentBoard(rides, segs, (r, s) => {
+      const k = `${r.id}:${r.points.length}:${s.id}`;
+      if (!effortMemo.has(k)) effortMemo.set(k, matchEffort(r.points, s));
+      return effortMemo.get(k);
+    });
+    boardMemo = { key, board };
+  }
+  return boardMemo.board;
+}
+const segMeta = (s) => `${kmTxt(s.lenM / 1000)} km · ${Math.round(s.grade * 100)} % · +${Math.round(s.gainM)} m`;
+function segmentsHtml(rides) {
+  const board = segBoard(rides);
+  if (!board.length) return '';
+  const names = segNames();
+  // primero las subidas repetidas (las que de verdad son "tus" segmentos); si aún no hay, las detectadas
+  const repeated = board.filter((s) => s.efforts.length > 1);
+  const shown = (repeated.length ? repeated : board).slice(0, 6);
+  const more = board.length - shown.length;
+  const rows = shown.map((s) => {
+    const last = [...s.efforts].sort((a, b) => b.at - a.at)[0];
+    const diff = last.ms - s.best.ms;
+    return `<li class="seg" data-seg="${s.id}">
+      <div class="seg-t">
+        <b class="seg-name">${esc(segmentName(s, names))}</b>
+        <button class="seg-rename" type="button" aria-label="Renombrar segmento"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
+      </div>
+      <small>${segMeta(s)} · ${s.efforts.length} ${s.efforts.length === 1 ? 'pasada' : 'pasadas'}</small>
+      <div class="seg-times">
+        <span><em>Mejor</em><b>${clockText(s.best.ms)}</b><i>${fmtNum(s.best.kmh)} km/h · ${fmtDate(s.best.at)}</i></span>
+        ${s.efforts.length > 1 ? `<span><em>Última</em><b>${clockText(last.ms)}</b><i class="${diff <= 0 ? 'up' : 'down'}">${diff <= 0 ? 'Récord' : `+${clockText(diff)}`}</i></span>` : ''}
+      </div>
+    </li>`;
+  }).join('');
+  return `<div class="sec-h">Mis segmentos</div>
+    <p class="sec-lead">Las subidas que haces se detectan solas. En cada pasada Rodada te cronometra y te avisa si vas mejor que tu marca.</p>
+    <ul class="segs">${rows}</ul>${more > 0 ? `<p class="note">Y ${more} ${more === 1 ? 'subida detectada' : 'subidas detectadas'} más: aparecerán aquí cuando las repitas.</p>` : ''}`;
+}
+function bindSegments(root) {
+  root.querySelectorAll('.seg-rename').forEach((b) => b.addEventListener('click', () => {
+    const li = b.closest('.seg');
+    const nameEl = li.querySelector('.seg-name');
+    const input = document.createElement('input');
+    input.className = 'seg-input';
+    input.value = nameEl.textContent;
+    input.maxLength = 40;
+    input.setAttribute('aria-label', 'Nombre del segmento');
+    nameEl.replaceWith(input);
+    input.focus();
+    input.select();
+    const save = () => {
+      const names = segNames();
+      const v = input.value.trim();
+      if (v) names[li.dataset.seg] = v;
+      else delete names[li.dataset.seg];
+      writeJson('ciclo:segnames', names);
+      renderRides();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') renderRides(); });
+    input.addEventListener('blur', save);
+  }));
+}
+// Segmentos dentro del detalle de un ride.
+function rideSegmentsHtml(ride) {
+  const board = segBoard();
+  const names = segNames();
+  const mine = board.map((s) => ({ s, e: s.efforts.find((x) => x.rideId === ride.id) })).filter((x) => x.e);
+  if (!mine.length) return '';
+  return `<div class="sec-h">Segmentos</div><ul class="segs in-ride">${mine.map(({ s, e }) => {
+    const rank = s.efforts.indexOf(e) + 1;
+    const diff = e.ms - s.best.ms;
+    return `<li class="seg"><div class="seg-t"><b>${esc(segmentName(s, names))}</b>${rank === 1 && s.efforts.length > 1 ? '<span class="pr">Récord</span>' : ''}</div>
+      <small>${segMeta(s)}</small>
+      <div class="seg-times"><span><em>Tiempo</em><b>${clockText(e.ms)}</b><i>${fmtNum(e.kmh)} km/h</i></span>
+      <span><em>Puesto</em><b>${rank}/${s.efforts.length}</b><i class="${diff <= 0 ? 'up' : 'down'}">${diff <= 0 ? 'Tu mejor' : `+${clockText(diff)} del mejor`}</i></span></div></li>`;
+  }).join('')}</ul>`;
+}
+
+// Segmentos en vivo durante la grabación.
+let liveSegs = null;
+function liveSegmentsFeed(point) {
+  if (!liveSegs) liveSegs = new LiveSegments(segBoard());
+  const ev = liveSegs.feed(point);
+  if (!ev) return;
+  const name = segmentName(ev.seg, segNames());
+  const secs = (ms) => spokenDuration(Math.abs(ms));
+  if (ev.type === 'start') {
+    toast(`Segmento: ${name} · tu mejor ${clockText(ev.seg.best.ms)}`, 5000);
+    speak(`Empieza el segmento ${name}. Tu mejor tiempo es ${spokenDuration(ev.seg.best.ms)}.`);
+  } else if (ev.type === 'half') {
+    const ahead = ev.diffMs < 0;
+    toast(`${name}: vas ${clockText(Math.abs(ev.diffMs))} ${ahead ? 'adelante' : 'atrás'} de tu mejor`, 4000);
+    speak(`Mitad del segmento. Vas ${secs(ev.diffMs)} ${ahead ? 'adelante' : 'atrás'} de tu mejor marca.`);
+  } else if (ev.type === 'finish') {
+    toast(ev.pr ? `¡Récord en ${name}! ${clockText(ev.ms)} (−${clockText(-ev.diffMs)})` : `${name}: ${clockText(ev.ms)} (+${clockText(ev.diffMs)})`, 6000);
+    speak(ev.pr ? `¡Nuevo récord en ${name}! ${spokenDuration(ev.ms)}, ${secs(ev.diffMs)} menos que tu mejor marca.` : `Segmento terminado en ${spokenDuration(ev.ms)}, ${secs(ev.diffMs)} sobre tu mejor marca.`);
+    if (ev.pr) navigator.vibrate?.([80, 60, 80, 60, 200]);
+  }
+}
+
+// ---------- Mi bici: mantenimiento ----------
+const getBike = () => {
+  let b = readJson('ciclo:bike', null);
+  if (!b) {
+    b = newBike();
+    writeJson('ciclo:bike', b);
+  }
+  return b;
+};
+function bikeHtml(rides) {
+  const bike = getBike();
+  const st = partsStatus(bike.parts, rides);
+  const urgent = st.filter((p) => p.state !== 'ok').length;
+  return `
+    <div class="sec-h">Mi bici ${urgent ? `<span class="sec-note warn">${urgent} ${urgent === 1 ? 'aviso' : 'avisos'}</span>` : ''}</div>
+    <ul class="parts">${st.map((p) => `
+      <li class="part ${p.state}" data-part="${p.id}">
+        <div class="part-t"><b>${p.name}</b><span>${p.state === 'cambiar' ? 'Toca revisarlo' : p.state === 'pronto' ? `Faltan ${Math.round(p.left)} km` : `${Math.round(p.left).toLocaleString('es-CL')} km restantes`}</span></div>
+        <span class="part-bar"><i style="width:${Math.min(100, p.pct * 100).toFixed(1)}%"></i></span>
+        <div class="part-f"><small>${Math.round(p.km).toLocaleString('es-CL')} de ${p.everyKm.toLocaleString('es-CL')} km</small>
+          <span><button class="link part-edit" type="button">Ajustar</button><button class="btn part-done" type="button">${p.id === 'lube' || p.id === 'service' ? 'Hecho' : 'Cambiado'}</button></span></div>
+        <div class="part-form" hidden>
+          <label>Cada <input type="number" class="pf-every" min="50" max="50000" step="50" value="${p.everyKm}" inputmode="numeric"> km</label>
+          <label>Ya lleva <input type="number" class="pf-offset" min="0" max="50000" step="10" value="${Math.round(p.km)}" inputmode="numeric"> km</label>
+          <button class="btn primary pf-save" type="button">Guardar</button>
+        </div>
+        ${p.state !== 'ok' ? `<p class="part-tip">${p.tip}</p>` : ''}
+      </li>`).join('')}</ul>`;
+}
+function bindBike(root) {
+  const update = (id, fn) => {
+    const bike = getBike();
+    bike.parts = bike.parts.map((p) => (p.id === id ? fn(p) : p));
+    writeJson('ciclo:bike', bike);
+    renderRides();
+  };
+  root.querySelectorAll('.part').forEach((li) => {
+    const id = li.dataset.part;
+    li.querySelector('.part-done').addEventListener('click', () => {
+      update(id, (p) => ({ ...p, since: Date.now(), offsetKm: 0 }));
+      toast('Listo: contador en cero');
+    });
+    li.querySelector('.part-edit').addEventListener('click', () => {
+      const f = li.querySelector('.part-form');
+      f.hidden = !f.hidden;
+    });
+    li.querySelector('.pf-save').addEventListener('click', () => {
+      const every = Math.round(Number(li.querySelector('.pf-every').value));
+      const has = Math.max(0, Number(li.querySelector('.pf-offset').value) || 0);
+      if (!(every >= 50)) return toast('Indica cada cuántos km (mínimo 50)');
+      // "ya lleva" fija el contador: desde ahora, más lo indicado
+      update(id, (p) => ({ ...p, everyKm: every, since: Date.now(), offsetKm: has }));
+      toast('Componente actualizado');
+    });
+  });
+}
+function bikeAlerts(ride) {
+  const alerts = newAlerts(getBike().parts, listRides(), ride);
+  if (!alerts.length) return;
+  const msg = alerts.map((p) => (p.state === 'cambiar' ? `${p.name}: toca revisarlo` : `${p.name}: faltan ${Math.round(p.left)} km`)).join(' · ');
+  setTimeout(() => toast(`Mantenimiento · ${msg}`, 7000), 2500);
+}
+
+// ---------- Seguridad: contacto, compartir ubicación y detección de caídas ----------
+const getSafety = () => readJson('ciclo:safety', { name: '', phone: '', fall: false, me: '' });
+function safetyHtml() {
+  const s = getSafety();
+  return `
+    <div class="sec-h">Seguridad</div>
+    <div class="safety">
+      <label>Tu nombre <input id="sf-me" type="text" maxlength="30" value="${esc(s.me)}" placeholder="Para el mensaje" autocomplete="given-name"></label>
+      <label>Contacto de emergencia <input id="sf-name" type="text" maxlength="30" value="${esc(s.name)}" placeholder="Nombre"></label>
+      <label>Teléfono <input id="sf-phone" type="tel" maxlength="20" value="${esc(s.phone)}" placeholder="+56 9 …" autocomplete="tel"></label>
+      <button class="goal-voice sf-fall" id="sf-fall" type="button" aria-pressed="${s.fall}">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span>Detección de caídas</span>
+      </button>
+      <p class="note">Si el teléfono detecta un golpe fuerte y luego no te mueves, suena una alarma por 30 s. Si no respondes, Rodada deja listo un SMS con tu ubicación para tu contacto. El navegador no puede enviarlo solo: hay que tocar Enviar. Tus datos quedan solo en este teléfono.</p>
+    </div>`;
+}
+function bindSafety(root) {
+  const save = () => {
+    const s = getSafety();
+    writeJson('ciclo:safety', { ...s, me: $('#sf-me').value.trim(), name: $('#sf-name').value.trim(), phone: $('#sf-phone').value.trim() });
+  };
+  ['#sf-me', '#sf-name', '#sf-phone'].forEach((sel) => root.querySelector(sel)?.addEventListener('change', save));
+  root.querySelector('#sf-fall')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget; // después del await, currentTarget ya no existe
+    const s = getSafety();
+    const on = !s.fall;
+    if (on && !s.phone) toast('Agrega el teléfono de tu contacto para poder avisarle', 4500);
+    if (on) await askMotionPermission();
+    writeJson('ciclo:safety', { ...s, fall: on });
+    btn.setAttribute('aria-pressed', String(on));
+    toast(on ? 'Detección de caídas activada durante tus rides' : 'Detección de caídas desactivada');
+  });
+}
+
+async function askMotionPermission() {
+  try {
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      return (await DeviceMotionEvent.requestPermission()) === 'granted';
+    }
+  } catch { /* sin permiso */ }
+  return true;
+}
+
+// Compartir ubicación (desde el botón de la grabación).
+async function shareLocation() {
+  const p = recorder.points[recorder.points.length - 1];
+  if (!p) return toast('Aún no hay ubicación GPS');
+  const text = locationMessage(p, { name: getSafety().me });
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'Mi ubicación', text });
+      return;
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Ubicación copiada: pégala en tu chat');
+  } catch {
+    toast('No se pudo compartir la ubicación');
+  }
+}
+$('#btn-share-loc').addEventListener('click', shareLocation);
+
+let fallDetector = null;
+let motionHandler = null;
+let lastSpeedKmh = 0;
+function startFallDetection() {
+  if (!getSafety().fall || fallDetector) return;
+  fallDetector = new FallDetector({ onFall: openFallAlarm });
+  motionHandler = (e) => {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x == null) return;
+    fallDetector.feedMotion(Math.hypot(a.x, a.y, a.z), performance.now());
+  };
+  window.addEventListener('devicemotion', motionHandler);
+}
+function stopFallDetection() {
+  if (motionHandler) window.removeEventListener('devicemotion', motionHandler);
+  motionHandler = null;
+  fallDetector = null;
+}
+function feedFallSpeed(points) {
+  if (!fallDetector || points.length < 2) return;
+  const a = points[points.length - 2];
+  const b = points[points.length - 1];
+  const dt = (b.t - a.t) / 1000;
+  lastSpeedKmh = dt > 0 ? (haversine(a, b) / dt) * 3.6 : 0;
+  fallDetector.feedSpeed(lastSpeedKmh, performance.now());
+}
+
+// Alarma: 30 s para responder; si no, queda listo el aviso al contacto.
+let fallTimer = 0;
+let audioCtx = null;
+function beep() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.frequency.value = 880;
+    o.type = 'square';
+    g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.4, audioCtx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
+    o.connect(g).connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + 0.4);
+  } catch { /* sin audio */ }
+}
+function openFallAlarm() {
+  const box = $('#fall');
+  let left = 30;
+  const s = getSafety();
+  const render = () => {
+    $('#fall-count').textContent = left;
+    $('#fall-ring').style.strokeDashoffset = String(301.6 * (1 - left / 30));
+  };
+  $('#fall-help').hidden = true;
+  $('#fall-ask').hidden = false;
+  box.hidden = false;
+  if (restOn) exitRest();
+  render();
+  speak('¿Estás bien? Detectamos una posible caída. Toca Estoy bien para cancelar.');
+  clearInterval(fallTimer);
+  fallTimer = setInterval(() => {
+    left -= 1;
+    render();
+    beep();
+    navigator.vibrate?.(300);
+    if (left <= 0) {
+      clearInterval(fallTimer);
+      showFallHelp(s);
+    }
+  }, 1000);
+}
+function showFallHelp(s = getSafety()) {
+  clearInterval(fallTimer);
+  const p = recorder.points[recorder.points.length - 1];
+  const text = p ? locationMessage(p, { fall: true, name: s.me }) : 'Rodada detectó una posible caída.';
+  $('#fall-ask').hidden = true;
+  $('#fall-help').hidden = false;
+  $('#fall-sms').href = s.phone ? smsLink(s.phone, text) : '#';
+  $('#fall-sms').textContent = s.phone ? `Enviar SMS a ${s.name || s.phone}` : 'Sin contacto: compártelo';
+  $('#fall-call').href = s.phone ? `tel:${s.phone.replace(/[^\d+]/g, '')}` : 'tel:133';
+  $('#fall-call').textContent = s.phone ? `Llamar a ${s.name || 'tu contacto'}` : 'Llamar a emergencias (133)';
+  $('#fall-sms').onclick = (e) => {
+    if (!s.phone) {
+      e.preventDefault();
+      navigator.share?.({ text }).catch(() => {});
+    }
+  };
+}
+function closeFall() {
+  clearInterval(fallTimer);
+  $('#fall').hidden = true;
+  fallDetector?.reset();
+}
+$('#fall-ok').addEventListener('click', () => {
+  closeFall();
+  toast('Qué bueno. Seguimos grabando');
+});
+$('#fall-now').addEventListener('click', () => showFallHelp());
+$('#fall-close').addEventListener('click', closeFall);
+
+// Secciones del panel que dependen de la lista de rides.
+function renderCoachSections(rides) {
+  const root = $('#coach-sections');
+  root.innerHTML = planHtml(rides) + segmentsHtml(rides) + bikeHtml(rides) + safetyHtml();
+  bindPlan(root);
+  bindSegments(root);
+  bindBike(root);
+  bindSafety(root);
+}
+
 // Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
 function fiveKmHtml(ride, m) {
   const splits = splitReport(ride.points, { weightKg, hrMax: hrMaxFor({ hrMax }) });
@@ -2220,7 +2797,7 @@ function openRide(id) {
        </svg>`
     : '';
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
-  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + rideAwardsHtml(ride) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
+  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + rideAwardsHtml(ride) + rideSegmentsHtml(ride) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
   bindHrChart(els.detailProfile, ride);
   bindAwards(els.detailProfile);
   els.detailProfile.querySelector('.rpe-edit')?.addEventListener('click', () => openRpeDialog(ride.id));
@@ -2334,6 +2911,8 @@ async function importFile(file) {
     toast('Ride importado');
     if (needsRpe(ride)) openRpeDialog(ride.id);
     else celebrateAwards(ride);
+    celebrateChallenges(ride);
+    bikeAlerts(ride);
   } catch {
     toast('Ese archivo no tiene un recorrido válido (GPX, TCX o FIT con GPS)', 4500);
   }

@@ -230,6 +230,130 @@
     .zbar i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
     .zone-row .zv { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
     .zone-note { margin: 2px 0 0; font-size: 11.5px; color: var(--ink-3); }
+    /* ---------- entrenador: hoy, retos, plan, segmentos, bici, seguridad ---------- */
+    .sec-note { margin-left: 8px; font-family: var(--font); font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+    .sec-note.warn { color: var(--amber); }
+    .sec-lead { margin: -4px 0 10px; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+    .link { background: none; border: 0; padding: 4px 2px; color: var(--ink-3); font: 600 12px var(--font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+    .today { position: relative; overflow: hidden; margin: 0 0 16px; padding: 16px; border-radius: 22px; background: radial-gradient(120% 90% at 100% 0%, rgba(212, 255, 60, 0.16), transparent 55%), var(--surface-2); border: 1px solid var(--line-2); }
+    .today[data-form="cargado"], .today[data-form="fatiga"] { background: radial-gradient(120% 90% at 100% 0%, rgba(255, 122, 92, 0.18), transparent 55%), var(--surface-2); }
+    .today-main strong { display: block; margin: 4px 0 4px; font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1; }
+    .today-main p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+    .form-scale { position: relative; margin: 14px 0 4px; }
+    .form-track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+    .form-track i { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
+    .form-track i:nth-child(1) { background: rgba(255, 122, 92, 0.55); }
+    .form-track i:nth-child(2) { background: rgba(255, 181, 71, 0.45); }
+    .form-track i:nth-child(3) { background: rgba(255, 255, 255, 0.22); }
+    .form-track i:nth-child(4) { background: rgba(212, 255, 60, 0.45); }
+    .form-track i:nth-child(5) { background: rgba(212, 255, 60, 0.7); }
+    .form-mark { position: absolute; top: -4px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #14181b; }
+    .form-labels { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10.5px; color: var(--ink-3); }
+    .form-nums { display: flex; gap: 14px; margin: 8px 0 0; font-size: 11.5px; color: var(--ink-3); }
+    .form-nums b { color: var(--ink); font-variant-numeric: tabular-nums; }
+    .today-do { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.28); }
+    .today-do .ico { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--volt); }
+    .today-do b { display: block; font-size: 13.5px; }
+    .today-do span { display: block; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+    .today-do .today-warn { margin-top: 6px; color: #ffb59f; font-weight: 600; }
+    .chs { display: grid; gap: 8px; }
+    .ch { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
+    .ch.done { border-color: rgba(212, 255, 60, 0.4); }
+    .ch-ring { position: relative; flex: none; width: 58px; height: 58px; display: grid; place-items: center; }
+    .ch-ring > b { position: absolute; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .ring-bg { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 6; }
+    .ring-fg { fill: none; stroke: var(--volt); stroke-width: 6; stroke-linecap: round; }
+    .ch-t { display: grid; gap: 2px; min-width: 0; }
+    .ch-t small { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+    .ch-t strong { font-size: 15px; }
+    .ch-t span { font-size: 12px; color: var(--ink-3); }
+    .ch-t em { font-style: normal; font-weight: 600; }
+    .ch-t em.up, .seg-times i.up { color: var(--volt); }
+    .ch-t em.down, .seg-times i.down { color: var(--ink-2); }
+    .ch-past { margin-top: 10px; }
+    .plan-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .plan-goal { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); cursor: pointer; }
+    .plan-goal:hover { border-color: rgba(212, 255, 60, 0.5); }
+    .plan-goal b { font-size: 14px; line-height: 1.2; }
+    .plan-goal span { font-size: 12px; line-height: 1.35; color: var(--ink-3); }
+    .plan-goal small { font-size: 11px; font-weight: 650; color: var(--volt); }
+    .plan { padding: 14px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+    .plan.done p { font-size: 13px; color: var(--ink-2); }
+    .plan-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .plan-h strong { display: block; font-size: 16px; }
+    .plan-h span { font-size: 12px; color: var(--ink-3); }
+    .plan-weeks { display: flex; gap: 3px; margin: 12px 0 10px; }
+    .plan-weeks i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); }
+    .plan-weeks i.ok { background: var(--volt); }
+    .plan-weeks i.past { background: rgba(212, 255, 60, 0.35); }
+    .plan-weeks i.cur { background: #fff; }
+    .plan-weeks i.rec { height: 4px; margin-top: 1px; }
+    .plan-ses { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .ps-btn { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.22); border: 1px solid var(--line); color: var(--ink); text-align: left; cursor: pointer; }
+    .ps-check { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line-2); }
+    .plan-ses li.done .ps-check { background: var(--volt); border-color: var(--volt); color: #101400; }
+    .ps-check .ico { width: 14px; height: 14px; stroke-width: 3; }
+    .ps-t b { display: block; font-size: 13.5px; }
+    .plan-ses li.done .ps-t b { color: var(--ink-2); }
+    .ps-t small { font-size: 11.5px; color: var(--ink-3); }
+    .ps-d { margin: 6px 4px 4px 42px; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+    .ps-d a { color: var(--volt); }
+    .plan-f { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 12px; color: var(--ink-3); }
+    .segs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .seg { padding: 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
+    .seg-t { display: flex; align-items: center; gap: 8px; }
+    .seg-t b { font-size: 14.5px; }
+    .seg-rename { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: none; border: 0; color: var(--ink-3); cursor: pointer; }
+    .seg-rename .ico { width: 16px; height: 16px; }
+    .seg-input { flex: 1; height: 32px; padding: 0 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--volt); color: var(--ink); font: 600 14px var(--font); }
+    .seg > small { display: block; margin: 2px 0 8px; font-size: 11.5px; color: var(--ink-3); }
+    .seg-times { display: flex; gap: 18px; }
+    .seg-times span { display: grid; gap: 1px; }
+    .seg-times em { font-style: normal; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+    .seg-times b { font-family: var(--font-display); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .seg-times i { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+    .pr { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #1d1200; background: linear-gradient(135deg, #ffe3a6, var(--amber)); }
+    .parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .part { padding: 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
+    .part.pronto { border-color: rgba(255, 181, 71, 0.45); }
+    .part.cambiar { border-color: rgba(255, 90, 60, 0.55); }
+    .part-t { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .part-t b { font-size: 14px; }
+    .part-t span { font-size: 12px; color: var(--ink-3); }
+    .part.pronto .part-t span { color: var(--amber); }
+    .part.cambiar .part-t span { color: var(--hot); font-weight: 650; }
+    .part-bar { display: block; height: 6px; margin: 8px 0; border-radius: 0 4px 4px 0; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+    .part-bar i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: rgba(255, 255, 255, 0.45); }
+    .part.pronto .part-bar i { background: var(--amber); }
+    .part.cambiar .part-bar i { background: var(--hot); }
+    .part-f { display: flex; justify-content: space-between; align-items: center; }
+    .part-f small { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .part-f span { display: flex; align-items: center; gap: 6px; }
+    .part-done { height: 32px; padding: 0 12px; font-size: 12.5px; }
+    .part-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; font-size: 12.5px; color: var(--ink-2); }
+    .part-form input { width: 80px; height: 32px; margin: 0 4px; text-align: center; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); color: var(--ink); font: 600 13px var(--font); }
+    .part-form .btn { height: 32px; padding: 0 12px; font-size: 12.5px; }
+    .part-tip { margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+    .safety { display: grid; gap: 8px; padding: 14px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+    .safety label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-3); }
+    .safety input { height: 40px; padding: 0 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); color: var(--ink); font: 500 14px var(--font); }
+    .safety input:focus { outline: 2px solid var(--volt); outline-offset: 1px; }
+    .safety .sf-fall { justify-self: start; }
+    .share-loc { display: none; align-items: center; gap: 8px; margin: 10px auto 0; height: 40px; padding: 0 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); color: var(--ink); font: 600 13px var(--font); cursor: pointer; }
+    .share-loc .ico { width: 17px; height: 17px; color: var(--volt); }
+    body[data-state="recording"] .share-loc, body[data-state="paused"] .share-loc { display: flex; }
+    .fall { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(40, 6, 0, 0.88); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    .fall[hidden] { display: none; }
+    .fall-card { width: min(400px, 100%); padding: 24px 20px; border-radius: 28px; background: #160b08; border: 1px solid rgba(255, 90, 60, 0.5); text-align: center; }
+    .fall-card h2 { margin: 6px 0 12px; font-family: var(--font-display); font-size: 34px; }
+    .fall-card p { font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+    .fall-card .btn { width: 100%; margin-top: 8px; justify-content: center; text-decoration: none; }
+    .fall-card .btn.big { height: 60px; font-size: 18px; }
+    .fall-count { position: relative; width: 120px; height: 120px; margin: 0 auto; display: grid; place-items: center; }
+    .fall-count svg { position: absolute; inset: 0; }
+    .fall-count b { font-family: var(--font-display); font-size: 48px; font-weight: 700; color: #ff7a5c; }
+    .fc-bg { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 8; }
+    .fc-fg { fill: none; stroke: #ff5a3c; stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
     /* escala de esfuerzo 1–10 */
     .finish-rpe { margin: 0 0 12px; padding: 12px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
     .finish-rpe:empty { display: none; }
@@ -786,6 +910,10 @@
           <span>Pausar</span>
         </button>
       </div>
+      <button class="share-loc" id="btn-share-loc" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+        Compartir mi ubicación
+      </button>
       <p class="rest-tip" id="rest-tip">Guarda el teléfono con <b>Descanso</b>: la pantalla queda negra y casi no gasta batería, y el GPS sigue grabando. Si bloqueas el teléfono, el navegador deja de recibir el GPS.</p>
       <p class="pause-hint" id="pause-hint">En pausa: el tiempo de entrenamiento no corre. Pulsa <b>Reanudar</b> para seguir o <b>Finalizar</b> para guardar.</p>
 
@@ -822,6 +950,7 @@
 
       <div class="rides-wrap">
         <section class="progress" id="progress" hidden aria-labelledby="progress-h"></section>
+        <div id="coach-sections" class="coach-sections"></div>
         <div class="rides-head">
           <h2>Historial</h2>
           <label class="import">
@@ -943,6 +1072,30 @@
       <div class="finish-actions">
         <button class="btn primary" id="rpe-save" type="button">Guardar esfuerzo</button>
         <button class="btn" id="rpe-clear" type="button">Usar el estimado por la app</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="fall" id="fall" hidden role="alertdialog" aria-modal="true" aria-labelledby="fall-title">
+    <div class="fall-card">
+      <div id="fall-ask">
+        <span class="eyebrow">Posible caída</span>
+        <h2 id="fall-title">¿Estás bien?</h2>
+        <div class="fall-count">
+          <svg viewBox="0 0 110 110" aria-hidden="true"><circle cx="55" cy="55" r="48" class="fc-bg"/><circle cx="55" cy="55" r="48" class="fc-fg" id="fall-ring" stroke-dasharray="301.6" transform="rotate(-90 55 55)"/></svg>
+          <b id="fall-count">30</b>
+        </div>
+        <p>Si no respondes, Rodada dejará listo el aviso para tu contacto con tu ubicación.</p>
+        <button class="btn primary big" id="fall-ok" type="button">Estoy bien</button>
+        <button class="btn danger" id="fall-now" type="button">Necesito ayuda</button>
+      </div>
+      <div id="fall-help" hidden>
+        <span class="eyebrow">Pedir ayuda</span>
+        <h2>Avisa a tu contacto</h2>
+        <p>El mensaje lleva tu última ubicación GPS. Toca enviar en la app de mensajes.</p>
+        <a class="btn primary big" id="fall-sms" href="#">Enviar SMS</a>
+        <a class="btn" id="fall-call" href="tel:133">Llamar</a>
+        <button class="btn" id="fall-close" type="button">Cerrar</button>
       </div>
     </div>
   </section>
