@@ -1,11 +1,11 @@
 {
-  "name": "ciclo-app",
+  "name": "rodada-app",
   "version": "0.1.0",
   "private": true,
   "description": "App de rides en bicicleta: grabación GPS, métricas y exportación GPX.",
   "type": "module",
   "scripts": {
-    "test": "node --test test/metrics.test.js test/gpx.test.js test/store.test.js test/recorder.test.js"
+    "test": "node --test test/metrics.test.js test/gpx.test.js test/store.test.js test/recorder.test.js test/profile.test.js test/analysis.test.js test/share.test.js"
   },
   "engines": {
     "node": ">=18"

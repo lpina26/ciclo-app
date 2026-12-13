@@ -128,3 +128,69 @@ test('si el primer punto es un pico malo, el rastro se re-ancla tras varios rech
   assert.ok(m.distanceM > 300 && m.distanceM < 450, `distancia ${m.distanceM}`);
   assert.ok(m.maxKmh < 100);
 });
+
+import { fmtPace } from '../src/metrics.js';
+
+test('ritmo en min/km y su formato', () => {
+  assert.equal(fmtPace(5.5333), '5:32');
+  assert.equal(fmtPace(null), '—');
+  assert.equal(fmtPace(0), '—');
+  assert.equal(fmtPace(120), '—');
+});
+
+test('extremos de altitud y precisión media', () => {
+  const pts = [
+    { lat: -33.4, lon: -70.6, ele: 600, acc: 4, t: T0 },
+    { lat: -33.4 + STEP_DEG, lon: -70.6, ele: 640, acc: 8, t: T0 + 60000 },
+    { lat: -33.4 + 2 * STEP_DEG, lon: -70.6, ele: 610, acc: 6, t: T0 + 120000 },
+  ];
+  const m = computeMetrics(pts);
+  assert.equal(m.minEle, 600);
+  assert.equal(m.maxEle, 640);
+  assert.equal(m.currentEle, 610);
+  assert.ok(Math.abs(m.avgAccuracyM - 6) < 1e-9);
+});
+
+test('ritmo se calcula sobre el tiempo en movimiento', () => {
+  const pts = Array.from({ length: 5 }, (_, i) => pt(i, { dLat: STEP_DEG }));
+  const m = computeMetrics(pts);
+  const expected = m.movingMs / 60000 / (m.distanceM / 1000);
+  assert.ok(Math.abs(m.paceMinPerKm - expected) < 1e-9);
+});
+
+test('velocidad actual es 0 si no hay avance reciente', () => {
+  const moving = Array.from({ length: 3 }, (_, i) => pt(i, { dLat: STEP_DEG }));
+  const stoppedLong = [{ ...moving[2], t: moving[2].t + 60000 }]; // 60 s sin avance
+  const m = computeMetrics([...moving, ...stoppedLong]);
+  assert.equal(m.currentKmh, 0);
+  assert.ok(computeMetrics(moving).currentKmh > 0);
+});
+
+import { metForKmh, DEFAULT_WEIGHT_KG } from '../src/metrics.js';
+
+test('MET por velocidad sigue la tabla del compendio', () => {
+  assert.equal(metForKmh(12), 6.8);
+  assert.equal(metForKmh(17), 8.0);
+  assert.equal(metForKmh(20), 10.0);
+  assert.equal(metForKmh(24), 12.0);
+  assert.equal(metForKmh(30), 15.8);
+});
+
+test('calorías activas: una hora a 20 km/h con 70 kg ≈ 630 kcal (MET 10 − 1)', () => {
+  // 20 km/h = 333 m por minuto; 61 puntos cada 60 s = 60 min de movimiento
+  const pts = Array.from({ length: 61 }, (_, i) => pt(i, { dLat: 0.002996 }));
+  const m = computeMetrics(pts);
+  assert.equal(DEFAULT_WEIGHT_KG, 70);
+  assert.ok(Math.abs(m.kcal - 630) / 630 < 0.02, 'kcal ' + m.kcal);
+  // totales: activas + 70 kcal/h de reposo durante 1 hora
+  assert.ok(Math.abs(m.kcalTotal - 700) / 700 < 0.02, 'total ' + m.kcalTotal);
+});
+
+test('calorías escalan con el peso y no cuentan tiempo detenido', () => {
+  const pts = Array.from({ length: 61 }, (_, i) => pt(i, { dLat: 0.002996 }));
+  const light = computeMetrics(pts, { weightKg: 35 }).kcal;
+  const heavy = computeMetrics(pts, { weightKg: 70 }).kcal;
+  assert.ok(Math.abs(heavy / light - 2) < 0.001);
+  const stopped = Array.from({ length: 5 }, (_, i) => ({ ...pt(0), t: T0 + i * 60000 }));
+  assert.equal(computeMetrics(stopped).kcal, 0);
+});

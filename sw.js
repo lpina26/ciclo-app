@@ -1,24 +1,94 @@
-// Service worker: guarda la app para que abra sin conexión. Los datos de rides viven en localStorage.
-const CACHE = 'ciclo-shell-v1';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg', './src/app.js', './src/metrics.js', './src/gpx.js', './src/recorder.js', './src/store.js', './src/map.js'];
+// Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
+// Los datos de rides viven en localStorage; aquí sólo se guardan archivos.
+
+const SHELL_CACHE = 'ciclo-shell-v5';
+const TILE_CACHE = 'ciclo-tiles-v1';
+const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
+const TILE_HOST = 'tile.openstreetmap.org';
+const CDN_HOSTS = ['unpkg.com'];
+
+const SHELL = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icon.svg',
+  './src/app.js',
+  './src/metrics.js',
+  './src/analysis.js',
+  './src/share.js',
+  './fonts/barlow-condensed-latin-500-normal.woff2',
+  './fonts/barlow-condensed-latin-600-normal.woff2',
+  './fonts/barlow-condensed-latin-700-normal.woff2',
+  './fonts/barlow-condensed-latin-800-normal.woff2',
+  './fonts/inter-latin-400-normal.woff2',
+  './fonts/inter-latin-500-normal.woff2',
+  './fonts/inter-latin-600-normal.woff2',
+  './fonts/inter-latin-700-normal.woff2',
+  './src/profile.js',
+  './src/gpx.js',
+  './src/recorder.js',
+  './src/store.js',
+  './src/map.js',
+  'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css',
+  'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
+];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
 });
 
-self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  // Red primero para la app; si no hay conexión, la copia guardada.
-  e.respondWith(
-    fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
+async function trim(cache) {
+  const keys = await cache.keys();
+  for (let i = 0; i < keys.length - TILE_LIMIT; i++) await cache.delete(keys[i]);
+}
+
+// Teselas: primero la copia guardada; si no existe, se pide a la red y se guarda.
+async function tileFirst(req) {
+  const cache = await caches.open(TILE_CACHE);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  try {
+    const res = await fetch(req);
+    if (res.ok) {
+      cache.put(req, res.clone());
+      trim(cache);
+    }
+    return res;
+  } catch {
+    return new Response('', { status: 504, statusText: 'sin conexión' });
+  }
+}
+
+// App y CDN: red primero; si no hay conexión, la copia guardada.
+function networkFirst(req) {
+  return fetch(req)
+    .then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(SHELL_CACHE).then((c) => c.put(req, copy));
+      }
       return res;
-    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))
-  );
+    })
+    .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')));
+}
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.hostname === TILE_HOST) {
+    e.respondWith(tileFirst(req));
+    return;
+  }
+  if (url.origin === self.location.origin || CDN_HOSTS.includes(url.hostname)) {
+    e.respondWith(networkFirst(req));
+  }
 });

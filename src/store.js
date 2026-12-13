@@ -72,3 +72,24 @@ export function clearDraft() {
     // nada que limpiar
   }
 }
+
+// Peso del ciclista para estimar calorías. Null si no está guardado o no es válido.
+const WEIGHT_KEY = 'ciclo:weight';
+
+export function getWeight() {
+  try {
+    const v = Number(localStorage.getItem(WEIGHT_KEY));
+    return v >= 30 && v <= 200 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setWeight(kg) {
+  try {
+    localStorage.setItem(WEIGHT_KEY, String(kg));
+    return true;
+  } catch {
+    return false;
+  }
+}

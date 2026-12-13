@@ -14,7 +14,7 @@ export function toGpx(points, { name = 'Ride' } = {}) {
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="Ciclo App" xmlns="http://www.topografix.com/GPX/1/1">',
+    '<gpx version="1.1" creator="Rodada App" xmlns="http://www.topografix.com/GPX/1/1">',
     `  <metadata><name>${escapeXml(name)}</name></metadata>`,
     '  <trk>',
     `    <name>${escapeXml(name)}</name>`,

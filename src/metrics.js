@@ -3,12 +3,22 @@
 
 const EARTH_RADIUS_M = 6371000;
 
-export const MIN_STEP_M = 2;        // saltos menores son ruido de GPS
-export const MAX_ACCURACY_M = 30;   // puntos con peor precisión se descartan
-export const MOVING_KMH = 1.5;      // por debajo de esto no cuenta como movimiento
-export const CLIMB_THRESHOLD_M = 3; // histéresis de altitud
-export const MAX_PLAUSIBLE_KMH = 100; // velocidades imposibles se tratan como error
-export const MAX_CONSECUTIVE_REJECTS = 3; // tras tantos rechazos seguidos, el rastro es real y se re-ancla
+export const MIN_STEP_M = 2;              // saltos menores son ruido de GPS
+export const MAX_ACCURACY_M = 30;         // puntos con peor precisión se descartan
+export const MOVING_KMH = 1.5;            // por debajo de esto no cuenta como movimiento
+export const CLIMB_THRESHOLD_M = 3;       // histéresis de altitud
+export const MAX_PLAUSIBLE_KMH = 100;     // velocidades imposibles se tratan como error
+export const MAX_CONSECUTIVE_REJECTS = 3; // tras tantos rechazos seguidos, el rastro es real
+export const STOPPED_AFTER_MS = 10000;    // sin avance aceptado en 10 s, la velocidad actual es 0
+export const DEFAULT_WEIGHT_KG = 70;      // peso por defecto para estimar calorías y potencia
+
+// Modelo de potencia para ciclismo en ruta (resistencia aerodinámica, rodadura, pendiente)
+export const BIKE_KG = 9;
+export const CDA = 0.35;                  // m², postura de manos en el manillar
+export const CRR = 0.005;                 // coeficiente de rodadura, asfalto liso
+export const AIR_DENSITY = 1.2;           // kg/m³ a nivel del mar
+export const DRIVETRAIN_EFF = 0.97;
+const G = 9.81;
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 
@@ -21,34 +31,92 @@ export function haversine(a, b) {
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export function computeMetrics(points) {
+// Equivalente metabólico (MET) del ciclismo según la velocidad (Compendio de Actividades Físicas).
+export function metForKmh(kmh) {
+  if (kmh < 16) return 6.8;
+  if (kmh < 19) return 8.0;
+  if (kmh < 22.5) return 10.0;
+  if (kmh < 25.7) return 12.0;
+  return 15.8;
+}
+
+// Altitud suavizada con media móvil. Los valores faltantes heredan el anterior.
+// Devuelve null si ningún punto tiene altitud.
+export function smoothEle(eles, win = 5) {
+  const known = eles.find((v) => v != null);
+  if (known === undefined) return null;
+  const base = [];
+  let last = known;
+  for (const v of eles) {
+    if (v != null) last = v;
+    base.push(last);
+  }
+  const half = Math.floor(win / 2);
+  return base.map((_, i) => {
+    let s = 0;
+    let n = 0;
+    for (let k = Math.max(0, i - half); k <= Math.min(base.length - 1, i + half); k++) {
+      s += base[k];
+      n += 1;
+    }
+    return s / n;
+  });
+}
+
+export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
   const result = {
+    kcal: 0,
+    kcalTotal: 0,
+    avgPowerW: null,
     distanceM: 0,
     elapsedMs: 0,
     movingMs: 0,
     avgKmh: 0,
     maxKmh: 0,
+    currentKmh: 0,
+    paceMinPerKm: null,
     climbM: 0,
     descentM: 0,
+    minEle: null,
+    maxEle: null,
+    currentEle: null,
+    avgAccuracyM: null,
+    startedAt: null,
+    endedAt: null,
     pointsUsed: 0,
   };
 
-  let prev = null;
+  let prev = null;       // último punto aceptado
+  let ref = null;        // altitud de referencia para el filtro de desnivel
   let rejects = 0;
-  let ref = null; // altitud de referencia para el filtro de desnivel
   let first = null;
   let last = null;
+  let lastKmh = 0;       // velocidad del último tramo aceptado
+  let lastGoodT = null;  // instante del último avance aceptado
+  let accSum = 0;
+  let accN = 0;
+  const accepted = [];   // puntos que cuentan como avance, en orden
+  const segs = [];       // tramos en movimiento: índice del punto final, distancia y tiempo
 
   for (const p of points) {
     if (p.acc != null && p.acc > MAX_ACCURACY_M) continue;
 
-    // El tiempo total se mide sobre todos los puntos válidos, incluidos los detenidos.
     if (!first) first = p;
     last = p;
+    if (p.acc != null) {
+      accSum += p.acc;
+      accN += 1;
+    }
+    if (p.ele != null) {
+      result.minEle = result.minEle == null ? p.ele : Math.min(result.minEle, p.ele);
+      result.maxEle = result.maxEle == null ? p.ele : Math.max(result.maxEle, p.ele);
+    }
 
     if (!prev) {
       prev = p;
+      lastGoodT = p.t;
       result.pointsUsed = 1;
+      accepted.push(p);
       if (p.ele != null) ref = p.ele;
       continue;
     }
@@ -69,14 +137,24 @@ export function computeMetrics(points) {
       if (rejects < MAX_CONSECUTIVE_REJECTS) continue;
       rejects = 0;
       prev = p;
+      lastGoodT = p.t;
       result.pointsUsed += 1;
+      accepted.push(p);
       continue;
     }
     rejects = 0;
 
     result.distanceM += step;
-    if (kmh >= MOVING_KMH) result.movingMs += dtS * 1000;
+    if (kmh >= MOVING_KMH) {
+      result.movingMs += dtS * 1000;
+      // kcal activas: lo que suma el ejercicio por encima del gasto en reposo (1 MET)
+      result.kcal += (Math.max(0, metForKmh(kmh) - 1) * weightKg * dtS) / 3600;
+      segs.push({ k: accepted.length, stepM: step, dtS });
+    }
     if (kmh > result.maxKmh) result.maxKmh = kmh;
+    lastKmh = kmh;
+    lastGoodT = p.t;
+    accepted.push(p);
 
     if (p.ele != null) {
       if (ref == null) {
@@ -97,11 +175,53 @@ export function computeMetrics(points) {
     result.pointsUsed += 1;
   }
 
-  if (first && last) result.elapsedMs = last.t - first.t;
+  if (first && last) {
+    result.elapsedMs = last.t - first.t;
+    result.kcalTotal = result.kcal + (weightKg * result.elapsedMs) / 3600000;
+    result.startedAt = first.t;
+    result.endedAt = last.t;
+  }
   if (result.movingMs > 0) {
     result.avgKmh = (result.distanceM / (result.movingMs / 1000)) * 3.6;
   }
+  if (result.distanceM > 0 && result.movingMs > 0) {
+    result.paceMinPerKm = result.movingMs / 60000 / (result.distanceM / 1000);
+  }
+  if (segs.length > 0) {
+    // Potencia = (aire + rodadura + pendiente) × velocidad, sobre el tiempo en movimiento.
+    const es = smoothEle(accepted.map((p) => p.ele));
+    const mass = weightKg + BIKE_KG;
+    let energyJ = 0;
+    let timeS = 0;
+    for (const s of segs) {
+      const grade = es && s.stepM > 0
+        ? Math.max(-0.25, Math.min(0.25, (es[s.k] - es[s.k - 1]) / s.stepM))
+        : 0;
+      const sin = grade / Math.sqrt(1 + grade * grade);
+      const v = s.stepM / s.dtS;
+      const force =
+        0.5 * AIR_DENSITY * CDA * v * v +
+        CRR * mass * G * Math.sqrt(1 - sin * sin) +
+        mass * G * sin;
+      // En bajada sin pedalear la potencia no baja de cero
+      energyJ += Math.max(0, (force * v) / DRIVETRAIN_EFF) * s.dtS;
+      timeS += s.dtS;
+    }
+    result.avgPowerW = energyJ / timeS;
+  }
+  if (accN > 0) result.avgAccuracyM = accSum / accN;
+  if (last && lastGoodT != null && last.t - lastGoodT <= STOPPED_AFTER_MS) {
+    result.currentKmh = lastKmh;
+  }
+  if (last && last.ele != null) result.currentEle = last.ele;
   return result;
+}
+
+// Ritmo en minutos por kilómetro, como "5:32". Sin dato, guion.
+export function fmtPace(paceMinPerKm) {
+  if (paceMinPerKm == null || !Number.isFinite(paceMinPerKm) || paceMinPerKm <= 0 || paceMinPerKm > 60) return '—';
+  const total = Math.round(paceMinPerKm * 60);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
 export function formatDuration(ms) {

@@ -1,4 +1,4 @@
-# Ciclo App: arquitectura y reglas de desarrollo
+# Rodada: arquitectura y reglas de desarrollo
 
 ## Decisiones tomadas
 

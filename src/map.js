@@ -1,8 +1,11 @@
-// Mapa con MapLibre GL y capa de recorrido. Solo navegador.
+// Mapa con MapLibre GL, recorrido, posición actual y marcadores de inicio y fin. Solo navegador.
 // Fuente de teselas: OpenStreetMap. Antes de publicar a usuarios reales hay que
 // cambiar a un proveedor de teselas propio o comercial (ver docs/ARQUITECTURA.md).
 
+import { speedSegments } from './analysis.js';
+
 const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const EMPTY = { type: 'FeatureCollection', features: [] };
 
 export function createMap(container, { maplibregl, center = [-70.6483, -33.4489], zoom = 13 }) {
   const map = new maplibregl.Map({
@@ -18,7 +21,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
           attribution: '© OpenStreetMap',
         },
       },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-brightness-max': 0.55, 'raster-contrast': 0.18 } }],
     },
     center,
     zoom,
@@ -27,10 +30,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 
   map.on('load', () => {
-    map.addSource('track', {
-      type: 'geojson',
-      data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-    });
+    map.addSource('track', { type: 'geojson', data: EMPTY });
     map.addLayer({
       id: 'track-casing',
       type: 'line',
@@ -38,12 +38,28 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#04121a', 'line-width': 9, 'line-opacity': 0.55 },
     });
+    map.addSource('track-speed', { type: 'geojson', data: EMPTY });
     map.addLayer({
       id: 'track-line',
       type: 'line',
-      source: 'track',
+      source: 'track-speed',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#3be0a8', 'line-width': 4.5 },
+      paint: {
+        'line-width': 5,
+        'line-color': ['interpolate', ['linear'], ['get', 'kmh'], 5, '#7fd3ff', 15, '#d4ff3c', 25, '#ffb547', 35, '#ff5a3c'],
+      },
+    });
+    map.addSource('ends', { type: 'geojson', data: EMPTY });
+    map.addLayer({
+      id: 'ends',
+      type: 'circle',
+      source: 'ends',
+      paint: {
+        'circle-radius': 7,
+        'circle-color': ['match', ['get', 'k'], 'start', '#d4ff3c', '#ff5a3c'],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2,
+      },
     });
     map.addSource('here', {
       type: 'geojson',
@@ -53,7 +69,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       id: 'here-halo',
       type: 'circle',
       source: 'here',
-      paint: { 'circle-radius': 14, 'circle-color': '#3be0a8', 'circle-opacity': 0.18 },
+      paint: { 'circle-radius': 14, 'circle-color': '#d4ff3c', 'circle-opacity': 0.18 },
     });
     map.addLayer({
       id: 'here-dot',
@@ -61,7 +77,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       source: 'here',
       paint: {
         'circle-radius': 6,
-        'circle-color': '#3be0a8',
+        'circle-color': '#d4ff3c',
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 2.5,
       },
@@ -73,10 +89,12 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
   let ready = false;
   let pendingTrack = null;
   let pendingHere = null;
+  let pendingEnds = null;
   map.on('ready-layers', () => {
     ready = true;
     if (pendingTrack) applyTrack(pendingTrack);
     if (pendingHere) applyHere(pendingHere);
+    if (pendingEnds) applyEnds(pendingEnds);
   });
 
   function applyTrack(points) {
@@ -84,6 +102,14 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       type: 'Feature',
       properties: {},
       geometry: { type: 'LineString', coordinates: points.map((p) => [p.lon, p.lat]) },
+    });
+    map.getSource('track-speed')?.setData({
+      type: 'FeatureCollection',
+      features: speedSegments(points).map((s) => ({
+        type: 'Feature',
+        properties: { kmh: s.kmh },
+        geometry: { type: 'LineString', coordinates: [s.a, s.b] },
+      })),
     });
   }
 
@@ -93,6 +119,17 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       properties: {},
       geometry: { type: 'Point', coordinates: [point.lon, point.lat] },
     });
+  }
+
+  function applyEnds(points) {
+    const feats = [];
+    if (points.length >= 2) {
+      const a = points[0];
+      const b = points[points.length - 1];
+      feats.push({ type: 'Feature', properties: { k: 'start' }, geometry: { type: 'Point', coordinates: [a.lon, a.lat] } });
+      feats.push({ type: 'Feature', properties: { k: 'end' }, geometry: { type: 'Point', coordinates: [b.lon, b.lat] } });
+    }
+    map.getSource('ends')?.setData({ type: 'FeatureCollection', features: feats });
   }
 
   return {
@@ -105,6 +142,10 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       if (!point) return;
       pendingHere = point;
       if (ready) applyHere(point);
+    },
+    setEnds(points) {
+      pendingEnds = points;
+      if (ready) applyEnds(points);
     },
     fitTrack(points) {
       if (points.length < 2) return;
@@ -119,6 +160,18 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         [[w, s], [e, n]],
         { padding: { top: 80, bottom: 240, left: 40, right: 40 }, maxZoom: 16, duration: 700 },
       );
+    },
+    // Centra el mapa en la ubicación del usuario y muestra su punto.
+    locate(point, { zoom = 15 } = {}) {
+      pendingHere = point;
+      if (ready) applyHere(point);
+      const phone = window.innerWidth < 900;
+      map.flyTo({
+        center: [point.lon, point.lat],
+        zoom: Math.max(map.getZoom(), zoom),
+        duration: 1000,
+        padding: phone ? { top: 80, bottom: Math.round(window.innerHeight * 0.66), left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
+      });
     },
     followHere(point) {
       map.easeTo({ center: [point.lon, point.lat], duration: 600 });

@@ -12,7 +12,7 @@ const sample = [
 test('toGpx genera un documento GPX 1.1 con un trkpt por punto', () => {
   const xml = toGpx(sample, { name: 'Prueba' });
   assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
-  assert.match(xml, /<gpx version="1\.1" creator="Ciclo App"/);
+  assert.match(xml, /<gpx version="1\.1" creator="Rodada App"/);
   assert.equal((xml.match(/<trkpt /g) || []).length, 3);
   assert.match(xml, /<type>cycling<\/type>/);
 });

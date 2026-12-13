@@ -1,6 +1,6 @@
 {
-  "name": "Ciclo · Rides",
-  "short_name": "Ciclo",
+  "name": "Rodada · Rides",
+  "short_name": "Rodada",
   "description": "Graba tus rides en bicicleta, mira tu recorrido y exporta GPX.",
   "start_url": "./index.html",
   "display": "standalone",
