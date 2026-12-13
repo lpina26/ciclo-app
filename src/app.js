@@ -15,6 +15,7 @@ import { newBike, partsStatus, newAlerts } from './bike.js';
 import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } from './segments.js';
 import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.js';
 import { FallDetector, locationMessage, smsLink } from './safety.js';
+import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
@@ -556,6 +557,7 @@ function renderLive(points) {
   if (hrm) renderLiveHr();
   mapView.setTrack(points);
   renderCoach(m, points);
+  renderWindChip(points);
   if (restOn) {
     $('#rest-km').textContent = fmtKm(m.distanceM);
     $('#rest-speed').textContent = fmtNum(m.currentKmh);
@@ -594,6 +596,7 @@ function startRide() {
     startedAt = Date.now();
     activeMs = 0;
     resetCoach();
+    snapshotWeather();
     renderLive([]);
     if (voiceOn && 'speechSynthesis' in window) speechSynthesis.getVoices();
   }
@@ -712,6 +715,7 @@ function stopRide() {
     points,
     source: 'recorded',
     goal,
+    ...(rideWeather ? { weather: rideWeather } : {}),
     ...(finishRpe?.touched ? { rpe: finishRpe.value, rpeBy: 'rider' } : {}),
   };
   finishRpe = null;
@@ -1114,7 +1118,7 @@ function renderProgress(rides) {
     </button>`).join('');
 
   root.innerHTML = `
-    <div class="pg-head"><h2 id="progress-h">Tu progreso</h2>${streak ? `<span class="pg-streak">${FLAME}${streak} ${streak === 1 ? 'semana' : 'semanas'} seguidas</span>` : ''}</div>
+    <div class="pg-head"><h2 id="progress-h">Tu progreso</h2>${streak ? `<span class="pg-streak">${FLAME}${streak} ${streak === 1 ? 'semana seguida' : 'semanas seguidas'}</span>` : ''}</div>
     <div class="pg-week">
       <div><b>${fmtNum(cur.km)}</b><span>km esta semana</span></div>
       <div><b>${cur.rides}</b><span>${cur.rides === 1 ? 'ride' : 'rides'}</span></div>
@@ -2414,6 +2418,160 @@ function renderCoachSections(rides) {
   bindSafety(root);
 }
 
+// ---------- Clima y viento (Open-Meteo) ----------
+// Solo se consulta si el rider lo activa. Se envía la ubicación redondeada a ~1 km; el resultado se guarda 30 min.
+const WX_ICONS = {
+  sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>',
+  moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
+  partly: '<path d="M8 4.5v1.5M3.5 9H5M4.8 5.8l1 1M11.2 5.8l-1 1"/><path d="M5.6 11.3A3.2 3.2 0 1 1 11 8.4"/><path d="M8 19.5h9.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.6 1.2A2.9 2.9 0 0 0 8 19.5z"/>',
+  cloud: '<path d="M7 19h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 19z"/>',
+  rain: '<path d="M7 15h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 15z"/><path d="M8.5 18l-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/>',
+  snow: '<path d="M7 15h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 15z"/><path d="M8.5 19h.01M12 20.5h.01M15.5 19h.01"/>',
+  storm: '<path d="M7 15h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 15z"/><path d="M12.5 15l-2 3.5h3l-2 3.5"/>',
+  fog: '<path d="M4 10h16M6 14h12M4 18h16"/><path d="M7 7a5 5 0 0 1 9.5-1"/>',
+};
+const wxIcon = (k, cls = 'wx-ico') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${WX_ICONS[k] || WX_ICONS.cloud}</svg>`;
+// Flecha que apunta hacia donde sopla el viento (el viento "viene del" rumbo indicado).
+const windArrow = (fromDeg, cls = 'wind-arrow') =>
+  `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${(fromDeg + 180) % 360}deg)"><path d="M12 3v16M6.5 13.5L12 19l5.5-5.5"/></svg>`;
+
+const weatherOn = () => localStorage.getItem('ciclo:weather-on') === '1';
+const cachedWeather = () => readJson('ciclo:weather', null);
+let weatherLoading = false;
+let weatherError = '';
+
+function currentSpot() {
+  const p = recorder.points[recorder.points.length - 1];
+  if (p) return Promise.resolve(p);
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => {
+        // sin permiso de ubicación: el inicio del último ride sirve como referencia
+        const last = listRides()[0]?.points?.[0];
+        resolve(last ? { lat: last.lat, lon: last.lon } : null);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 15 * 60000 },
+    );
+  });
+}
+
+async function loadWeather({ force = false } = {}) {
+  if (!weatherOn()) return null;
+  const c = cachedWeather();
+  if (!force && c && Date.now() - c.at < 30 * 60000) return c;
+  if (weatherLoading) return c;
+  weatherLoading = true;
+  weatherError = '';
+  renderWeather();
+  try {
+    const spot = await currentSpot();
+    if (!spot) throw new Error('sin ubicación');
+    const res = await fetch(forecastUrl(spot.lat, spot.lon), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const w = parseForecast(await res.json());
+    writeJson('ciclo:weather', w);
+    return w;
+  } catch (e) {
+    weatherError = e.message === 'sin ubicación' ? 'Activa la ubicación para ver el clima de tu zona.' : 'No se pudo cargar el clima. Revisa tu conexión.';
+    return c;
+  } finally {
+    weatherLoading = false;
+    renderWeather();
+  }
+}
+
+function renderWeather() {
+  const root = $('#weather');
+  if (!weatherOn()) {
+    root.innerHTML = `
+      <div class="wx off">
+        ${wxIcon('partly', 'wx-ico big')}
+        <div><b>Clima y viento para tu ride</b><span>Temperatura, lluvia y viento de tu zona, con consejos de ropa y hacia dónde salir.</span></div>
+        <button class="btn primary" id="wx-on" type="button">Activar</button>
+      </div>`;
+    $('#wx-on').addEventListener('click', () => {
+      localStorage.setItem('ciclo:weather-on', '1');
+      loadWeather({ force: true });
+    });
+    return;
+  }
+  const w = cachedWeather();
+  if (!w) {
+    root.innerHTML = `<div class="wx loading"><span class="wx-spin" aria-hidden="true"></span><span>${weatherError || 'Cargando el clima de tu zona…'}</span>${weatherError ? '<button class="btn" id="wx-retry" type="button">Reintentar</button>' : ''}</div>`;
+    $('#wx-retry')?.addEventListener('click', () => loadWeather({ force: true }));
+    return;
+  }
+  const age = Math.round((Date.now() - w.at) / 60000);
+  const advice = rideAdvice(w);
+  const hours = w.hours.slice(1, 7).map((h) => `
+    <li><small>${new Date(h.t).getHours()}h</small>${wxIcon(h.icon, 'wx-ico sm')}<b>${Math.round(h.temp)}°</b>
+      <span class="${h.rain >= 40 ? 'wet' : ''}">${h.rain != null ? `${Math.round(h.rain)} %` : ''}</span>
+      <i>${windArrow(h.windDir, 'wind-arrow sm')}${Math.round(h.wind)}</i></li>`).join('');
+  root.innerHTML = `
+    <div class="wx" data-icon="${w.icon}">
+      <div class="wx-top">
+        ${wxIcon(w.icon, 'wx-ico big')}
+        <div class="wx-now"><b>${Math.round(w.temp)}°</b><span>${w.text}<br>Sensación ${Math.round(w.feels)}° · humedad ${Math.round(w.humidity)} %</span></div>
+        <div class="wx-wind">${windArrow(w.windDir)}<b>${Math.round(w.wind)}</b><span>km/h del ${cardinal(w.windDir)}${w.gusts >= w.wind + 10 ? `<br>ráfagas ${Math.round(w.gusts)}` : ''}</span></div>
+      </div>
+      <ul class="wx-hours">${hours}</ul>
+      <ul class="wx-tips">${advice.slice(0, 3).map((a) => `<li data-k="${a.k}">${a.text}</li>`).join('')}</ul>
+      <div class="wx-f">
+        <span>${weatherLoading ? 'Actualizando…' : age < 1 ? 'Recién actualizado' : `Hace ${age} min`} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Datos: Open-Meteo</a></span>
+        <span><button class="link" id="wx-refresh" type="button">Actualizar</button><button class="link" id="wx-off" type="button">Desactivar</button></span>
+      </div>
+    </div>`;
+  $('#wx-refresh').addEventListener('click', () => loadWeather({ force: true }));
+  $('#wx-off').addEventListener('click', () => {
+    localStorage.removeItem('ciclo:weather-on');
+    localStorage.removeItem('ciclo:weather');
+    renderWeather();
+  });
+}
+
+// Viento en vivo: rumbo de los últimos ~60 m frente a la dirección del viento.
+function renderWindChip(points) {
+  const chip = $('#wind-chip');
+  const w = weatherOn() ? cachedWeather() : null;
+  if (!w || !startedAt || Date.now() - w.at > 3 * 3600000 || w.wind < 6 || points.length < 3) {
+    chip.hidden = true;
+    return;
+  }
+  const b = points[points.length - 1];
+  let a = null;
+  for (let i = points.length - 2; i >= 0; i--) {
+    if (points[i + 1].seg) break;
+    if (haversine(points[i], b) >= 60) {
+      a = points[i];
+      break;
+    }
+  }
+  if (!a) return;
+  const heading = bearing(a, b);
+  const rel = relativeWind(w.windDir, w.wind, heading);
+  chip.hidden = false;
+  chip.dataset.kind = rel.kind;
+  // flecha respecto a tu marcha: arriba = hacia donde vas
+  chip.innerHTML = `${windArrow((w.windDir - heading + 360) % 360, 'wind-arrow sm')}<span>${rel.kind === 'contra' ? 'En contra' : rel.kind === 'favor' ? 'A favor' : 'Lateral'} ${Math.round(Math.abs(rel.kind === 'lateral' ? w.wind : rel.head))} km/h</span>`;
+}
+
+// Clima al salir: se guarda con el ride.
+let rideWeather = null;
+function snapshotWeather() {
+  rideWeather = null;
+  if (!weatherOn()) return;
+  loadWeather().then((w) => {
+    if (w && Date.now() - w.at < 2 * 3600000) rideWeather = { temp: w.temp, feels: w.feels, text: w.text, icon: w.icon, wind: w.wind, windDir: w.windDir, humidity: w.humidity };
+  });
+}
+function rideWeatherHtml(ride) {
+  const w = ride.weather;
+  if (!w) return '';
+  return `<div class="ride-wx">${wxIcon(w.icon, 'wx-ico sm')}<span><b>${Math.round(w.temp)}°</b> ${w.text} · viento ${Math.round(w.wind)} km/h del ${cardinal(w.windDir)}</span></div>`;
+}
+
 // Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
 function fiveKmHtml(ride, m) {
   const splits = splitReport(ride.points, { weightKg, hrMax: hrMaxFor({ hrMax }) });
@@ -2797,7 +2955,7 @@ function openRide(id) {
        </svg>`
     : '';
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
-  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + rideAwardsHtml(ride) + rideSegmentsHtml(ride) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
+  els.detailProfile.innerHTML = rideWeatherHtml(ride) + legendHtml + profHtml + effortHtml(ride, m) + rideAwardsHtml(ride) + rideSegmentsHtml(ride) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
   bindHrChart(els.detailProfile, ride);
   bindAwards(els.detailProfile);
   els.detailProfile.querySelector('.rpe-edit')?.addEventListener('click', () => openRpeDialog(ride.id));
@@ -3008,6 +3166,10 @@ if (!localStorage.getItem('ciclo:awards-init')) {
 }
 renderRides();
 showRecover();
+renderWeather();
+loadWeather();
+// al volver a la app, el clima se refresca si tiene más de 30 min
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadWeather(); });
 
 window.addEventListener('offline', () => toast('Sin conexión: el mapa usa las zonas que ya viste', 4000));
 window.addEventListener('online', () => toast('Conexión restablecida'));

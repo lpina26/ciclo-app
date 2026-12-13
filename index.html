@@ -230,6 +230,50 @@
     .zbar i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
     .zone-row .zv { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
     .zone-note { margin: 2px 0 0; font-size: 11.5px; color: var(--ink-3); }
+    /* ---------- clima ---------- */
+    .weather:empty { display: none; }
+    .wx { margin: 0 0 14px; padding: 14px; border-radius: 22px; background: linear-gradient(160deg, rgba(124, 196, 255, 0.14), rgba(124, 196, 255, 0.02) 60%), var(--surface-2); border: 1px solid var(--line); }
+    .wx[data-icon="sun"] { background: linear-gradient(160deg, rgba(255, 200, 80, 0.16), rgba(255, 200, 80, 0.02) 60%), var(--surface-2); }
+    .wx.off, .wx.loading { display: flex; align-items: center; gap: 12px; }
+    .wx.off > div { flex: 1; display: grid; gap: 2px; }
+    .wx.off b { font-size: 14px; }
+    .wx.off span, .wx.loading span { font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+    .wx.off .btn { height: 38px; padding: 0 14px; font-size: 13px; }
+    .wx-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--volt); animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .wx-ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .wx-ico.big { flex: none; width: 46px; height: 46px; color: #ffd27a; }
+    .wx[data-icon="rain"] .wx-ico.big, .wx[data-icon="storm"] .wx-ico.big, .wx[data-icon="cloud"] .wx-ico.big, .wx[data-icon="fog"] .wx-ico.big { color: #9fd0ff; }
+    .wx-ico.sm { width: 18px; height: 18px; color: var(--ink-2); }
+    .wx-top { display: flex; align-items: center; gap: 12px; }
+    .wx-now { flex: 1; display: flex; align-items: center; gap: 10px; }
+    .wx-now b { font-family: var(--font-display); font-size: 44px; font-weight: 700; line-height: 1; }
+    .wx-now span { font-size: 12px; line-height: 1.35; color: var(--ink-2); }
+    .wx-wind { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 4px; text-align: left; }
+    .wx-wind b { font-family: var(--font-display); font-size: 26px; font-weight: 700; line-height: 1; }
+    .wx-wind span { grid-column: 1 / -1; font-size: 11px; line-height: 1.3; color: var(--ink-3); }
+    .wind-arrow { width: 22px; height: 22px; fill: none; stroke: #9fd0ff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.4s; }
+    .wind-arrow.sm { width: 14px; height: 14px; }
+    .wx-hours { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 12px 0 0; padding: 0; }
+    .wx-hours li { display: grid; justify-items: center; gap: 2px; padding: 6px 0; border-radius: 12px; background: rgba(0, 0, 0, 0.22); font-size: 11px; color: var(--ink-3); }
+    .wx-hours b { font-size: 13px; color: var(--ink); }
+    .wx-hours span.wet { color: #9fd0ff; font-weight: 650; }
+    .wx-hours i { display: flex; align-items: center; gap: 1px; font-style: normal; font-size: 10.5px; }
+    .wx-tips { list-style: none; display: grid; gap: 6px; margin: 10px 0 0; padding: 0; }
+    .wx-tips li { position: relative; padding-left: 16px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+    .wx-tips li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--volt); }
+    .wx-tips li[data-k="lluvia"]::before, .wx-tips li[data-k="rafagas"]::before { background: #9fd0ff; }
+    .wx-tips li[data-k="calor"]::before, .wx-tips li[data-k="uv"]::before { background: var(--amber); }
+    .wx-f { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 8px; font-size: 11px; color: var(--ink-3); }
+    .wx-f a { color: var(--ink-3); }
+    .wind-chip { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; margin-right: 8px; padding: 4px 10px; border-radius: 999px; background: rgba(124, 196, 255, 0.12); font-size: 11.5px; font-weight: 650; color: #cfe7ff; }
+    .wind-chip[hidden] { display: none; }
+    .wind-chip[data-kind="contra"] { background: rgba(255, 122, 92, 0.15); color: #ffc4b4; }
+    .wind-chip[data-kind="contra"] .wind-arrow { stroke: #ff9a7a; }
+    .wind-chip[data-kind="favor"] { background: rgba(212, 255, 60, 0.13); color: var(--volt); }
+    .wind-chip[data-kind="favor"] .wind-arrow { stroke: var(--volt); }
+    .ride-wx { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
+    .ride-wx b { color: var(--ink); }
     /* ---------- entrenador: hoy, retos, plan, segmentos, bici, seguridad ---------- */
     .sec-note { margin-left: 8px; font-family: var(--font); font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-3); }
     .sec-note.warn { color: var(--amber); }
@@ -861,6 +905,7 @@
           <span class="eyebrow"><i class="rec" aria-hidden="true"></i>
             <span class="s-idle">Listo para salir</span><span class="s-rec">Entrenando</span><span class="s-auto">Pausa automática</span><span class="s-pause">En pausa</span>
           </span>
+          <span class="wind-chip" id="wind-chip" hidden></span>
           <span class="gps" title="Precisión GPS">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
             <b id="m-acc">—</b>
@@ -949,6 +994,7 @@
       </div>
 
       <div class="rides-wrap">
+        <div id="weather" class="weather" aria-live="polite"></div>
         <section class="progress" id="progress" hidden aria-labelledby="progress-h"></section>
         <div id="coach-sections" class="coach-sections"></div>
         <div class="rides-head">
