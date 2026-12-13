@@ -1,7 +1,7 @@
 // Tarjeta para compartir: el recorrido coloreado por velocidad con las cifras principales.
 // Las funciones de cálculo son puras y se prueban en Node; shareCardBlob necesita el navegador.
 import { speedSegments } from './analysis.js';
-import { formatDuration, fmtPace } from './metrics.js';
+import { formatDuration, fmtPace, haversine } from './metrics.js';
 
 // Paradas de color: lento azul, medio volt, rápido naranja y rojo. Igual que el mapa.
 const STOPS = [
@@ -25,6 +25,142 @@ export function speedColor(kmh) {
     }
   }
   return `rgb(${last[1].join(',')})`;
+}
+
+// Recorrido listo para dibujar: tramos continuos con velocidad suavizada, y huecos (GPS cortado,
+// pausa o unión de dos rides) aparte, para dibujarlos punteados y no como si se hubieran rodado.
+const GAP_M = 250;
+const MIN_STEP_M = 12;
+export function routeRuns(points) {
+  if (!(points?.length > 1)) return { runs: [], gaps: [] };
+  const runs = [];
+  const gaps = [];
+  let cur = null;
+  let last = points[0];
+  const steps = [];
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i];
+    const d = haversine(last, p);
+    const dt = (p.t - last.t) / 1000;
+    const gap = p.seg || (d > GAP_M && dt > 15);
+    if (!gap && d < MIN_STEP_M && i < points.length - 1) continue; // simplifica el temblor del GPS
+    steps.push({ a: last, b: p, d, kmh: dt > 0 ? Math.min(60, (d / dt) * 3.6) : 0, gap });
+    last = p;
+  }
+  // velocidad suavizada por distancia (~400 m a cada lado), sin mezclar con los huecos
+  const ok = steps.filter((x) => !x.gap);
+  const smooth = new Map();
+  for (let i = 0, lo = 0, hi = 0, sumD = 0, sumK = 0; i < ok.length; i++) {
+    while (hi < ok.length && (hi <= i || sumD < 800)) { sumD += ok[hi].d; sumK += ok[hi].kmh * ok[hi].d; hi++; }
+    while (lo < i && sumD - ok[lo].d >= 800) { sumD -= ok[lo].d; sumK -= ok[lo].kmh * ok[lo].d; lo++; }
+    smooth.set(ok[i], sumD > 0 ? sumK / sumD : ok[i].kmh);
+  }
+  for (const st of steps) {
+    if (st.gap) {
+      gaps.push({ a: [st.a.lon, st.a.lat], b: [st.b.lon, st.b.lat] });
+      cur = null;
+      continue;
+    }
+    if (!cur) { cur = [{ lon: st.a.lon, lat: st.a.lat, kmh: smooth.get(st) }]; runs.push(cur); }
+    cur.push({ lon: st.b.lon, lat: st.b.lat, kmh: smooth.get(st) });
+  }
+  return { runs, gaps };
+}
+
+// Dibuja el recorrido completo como una sola línea continua y suavizada, de inicio a fin:
+// contorno oscuro, degradado de color a lo largo del camino (verde agua → volt), brillo suave
+// y marcas de inicio y fin. project(lon, lat) → [x, y] en el canvas.
+const ROUTE_FROM = [59, 224, 168];
+const ROUTE_TO = [212, 255, 60];
+export function routePath(points, project, minPx = 3) {
+  const out = [];
+  for (const p of points) {
+    const xy = project(p.lon, p.lat);
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(xy[0] - prev[0], xy[1] - prev[1]) >= minPx) out.push(xy);
+  }
+  // suavizado de Chaikin (2 pasadas): curvas limpias sin el temblor del GPS
+  let pts = out;
+  for (let k = 0; k < 2 && pts.length > 2; k++) {
+    const nx = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      nx.push([0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1], [0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1]);
+    }
+    nx.push(pts[pts.length - 1]);
+    pts = nx;
+  }
+  return pts;
+}
+
+export function drawRoute(ctx, points, project, { width = 9 } = {}) {
+  if (!(points?.length > 1)) return;
+  const path = routePath(points, project);
+  if (path.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const trace = () => { ctx.beginPath(); path.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); };
+  // contorno oscuro y halo
+  trace();
+  ctx.strokeStyle = 'rgba(3,7,9,0.85)';
+  ctx.lineWidth = width + 8;
+  ctx.stroke();
+  trace();
+  ctx.strokeStyle = 'rgba(212,255,60,0.12)';
+  ctx.lineWidth = width + 22;
+  ctx.stroke();
+  // línea con degradado a lo largo del recorrido
+  let total = 0;
+  const cum = [0];
+  for (let i = 1; i < path.length; i++) { total += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); cum.push(total); }
+  const col = (f) => `rgb(${ROUTE_FROM.map((v, j) => Math.round(v + (ROUTE_TO[j] - v) * f)).join(',')})`;
+  ctx.lineWidth = width;
+  const STEPS = 48; // trozos del degradado: suficiente para que el cambio de color sea continuo
+  let i = 1;
+  for (let k = 0; k < STEPS; k++) {
+    const end = total * ((k + 1) / STEPS);
+    ctx.beginPath();
+    ctx.moveTo(path[i - 1][0], path[i - 1][1]);
+    while (i < path.length && cum[i] <= end) { ctx.lineTo(path[i][0], path[i][1]); i++; }
+    if (i < path.length) ctx.lineTo(path[i][0], path[i][1]);
+    ctx.strokeStyle = col((k + 0.5) / STEPS);
+    ctx.stroke();
+    if (i >= path.length) break;
+  }
+  // brillo fino al centro de la línea
+  trace();
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = Math.max(1.5, width * 0.22);
+  ctx.stroke();
+  // inicio y fin reales del ride
+  const dot = (xy, color) => {
+    ctx.fillStyle = 'rgba(3,7,9,0.6)';
+    ctx.beginPath(); ctx.arc(xy[0], xy[1] + 3, width * 1.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f4f6f2';
+    ctx.beginPath(); ctx.arc(xy[0], xy[1], width * 1.7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(xy[0], xy[1], width * 1.1, 0, Math.PI * 2); ctx.fill();
+  };
+  dot(path[0], col(0));
+  dot(path[path.length - 1], '#ff5a3c');
+  ctx.restore();
+}
+
+// Proyección simple sin mapa (para cuando no hay conexión).
+export function plainProjector(points, box) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const p of points) { w = Math.min(w, p.lon); e = Math.max(e, p.lon); s = Math.min(s, p.lat); n = Math.max(n, p.lat); }
+  const cosLat = Math.cos(((s + n) / 2) * Math.PI / 180);
+  const pad = 0.1;
+  const bw = box.w * (1 - 2 * pad), bh = box.h * (1 - 2 * pad);
+  const spanX = Math.max((e - w) * cosLat, 1e-9);
+  const spanY = Math.max(n - s, 1e-9);
+  const scale = Math.min(bw / spanX, bh / spanY);
+  const offX = box.x + (box.w - spanX * scale) / 2;
+  const offY = box.y + (box.h - spanY * scale) / 2;
+  return (lon, lat) => [offX + (lon - w) * cosLat * scale, offY + (n - lat) * scale];
 }
 
 // Proyecta el recorrido dentro de una caja, con proporciones correctas (corrige la longitud de los meridianos).
@@ -77,7 +213,8 @@ const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibregl) {
   if (!maplibregl || !(points?.length > 1)) return null;
   const host = document.createElement('div');
-  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${w}px;height:${h}px;pointer-events:none`;
+  const k = 2; // el mapa se pide a la mitad del tamaño con doble densidad: nombres y calles legibles en la tarjeta
+  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${w / k}px;height:${h / k}px;pointer-events:none`;
   document.body.appendChild(host);
   let map;
   try {
@@ -85,7 +222,7 @@ export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibre
       container: host,
       interactive: false,
       attributionControl: false,
-      pixelRatio: 1,
+      pixelRatio: k,
       fadeDuration: 0,
       canvasContextAttributes: { preserveDrawingBuffer: true },
       style: {
@@ -93,22 +230,27 @@ export async function mapSnapshot(points, w, h, maplibregl = globalThis.maplibre
         sources: { osm: { type: 'raster', tiles: [OSM_TILES], tileSize: 256, maxzoom: 19 } },
         layers: [
           { id: 'bg', type: 'background', paint: { 'background-color': '#0b0f13' } },
-          { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -1, 'raster-brightness-max': 0.55, 'raster-contrast': 0.3, 'raster-opacity': 0.9 } },
+          { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -1, 'raster-brightness-min': 0.02, 'raster-brightness-max': 0.46, 'raster-contrast': 0.45, 'raster-opacity': 1 } },
         ],
       },
     });
     let wLon = Infinity, sLat = Infinity, eLon = -Infinity, nLat = -Infinity;
     for (const p of points) { wLon = Math.min(wLon, p.lon); eLon = Math.max(eLon, p.lon); sLat = Math.min(sLat, p.lat); nLat = Math.max(nLat, p.lat); }
     await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('sin mapa')), 12000); map.once('load', () => { clearTimeout(t); res(); }); });
-    map.fitBounds([[wLon, sLat], [eLon, nLat]], { padding: Math.round(Math.min(w, h) * 0.12), duration: 0, maxZoom: 16 });
+    map.fitBounds([[wLon, sLat], [eLon, nLat]], { padding: Math.round(Math.min(w, h) / k * 0.12), duration: 0, maxZoom: 16 });
     await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('sin mapa')), 12000); map.once('idle', () => { clearTimeout(t); res(); }); map.triggerRepaint(); });
     const img = document.createElement('canvas');
     img.width = w;
     img.height = h;
-    img.getContext('2d').drawImage(map.getCanvas(), 0, 0, w, h);
-    const proj = (lon, lat) => { const p = map.project([lon, lat]); return [p.x, p.y]; };
-    const project = (pts) => speedSegments(pts).map((g) => { const [x1, y1] = proj(g.a[0], g.a[1]); const [x2, y2] = proj(g.b[0], g.b[1]); return { x1, y1, x2, y2, kmh: g.kmh }; });
-    return { img, segs: project(points) };
+    const ictx = img.getContext('2d');
+    ictx.drawImage(map.getCanvas(), 0, 0, w, h);
+    // tinte propio: negro verdoso de Rodada sobre el gris del mapa
+    ictx.globalCompositeOperation = 'multiply';
+    ictx.fillStyle = '#b9c9c0';
+    ictx.fillRect(0, 0, w, h);
+    ictx.globalCompositeOperation = 'source-over';
+    const project = (lon, lat) => { const p = map.project([lon, lat]); return [p.x * k, p.y * k]; };
+    return { img, project };
   } catch {
     return null;
   } finally {
@@ -213,63 +355,39 @@ export async function shareCardBlob(ride, m, { weightKg, format = 'post', withMa
   // recorrido
   const box = { x: 72, y: 290, w: W - 144, h: story ? 1000 : 560 };
   const snap = withMap ? await mapSnapshot(ride.points, box.w, box.h) : null;
-  let segs;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.w, box.h, 36);
+  ctx.clip();
   if (snap) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(box.x, box.y, box.w, box.h, 36);
-    ctx.clip();
     ctx.drawImage(snap.img, box.x, box.y);
-    const fade = ctx.createLinearGradient(0, box.y + box.h - 140, 0, box.y + box.h);
-    fade.addColorStop(0, 'rgba(7,9,11,0)');
-    fade.addColorStop(1, 'rgba(7,9,11,0.55)');
-    ctx.fillStyle = fade;
+  } else {
+    // sin mapa: panel con una trama fina de puntos
+    ctx.fillStyle = 'rgba(255,255,255,0.025)';
     ctx.fillRect(box.x, box.y, box.w, box.h);
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(box.x, box.y, box.w, box.h, 36);
-    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let gx = box.x + 18; gx < box.x + box.w; gx += 36) for (let gy = box.y + 18; gy < box.y + box.h; gy += 36) ctx.fillRect(gx, gy, 2, 2);
+  }
+  // viñeta para que el recorrido sea lo primero que se ve
+  const vg = ctx.createRadialGradient(box.x + box.w / 2, box.y + box.h / 2, Math.min(box.w, box.h) * 0.35, box.x + box.w / 2, box.y + box.h / 2, Math.max(box.w, box.h) * 0.75);
+  vg.addColorStop(0, 'rgba(7,9,11,0)');
+  vg.addColorStop(1, 'rgba(7,9,11,0.55)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  const project = snap ? (lon, lat) => { const [x, y] = snap.project(lon, lat); return [x + box.x, y + box.y]; } : plainProjector(ride.points, box);
+  drawRoute(ctx, ride.points, project, { width: story ? 9 : 8 });
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.w, box.h, 36);
+  ctx.stroke();
+  if (snap) {
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     ctx.font = '500 20px Inter, system-ui, Arial, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('© OpenStreetMap', box.x + box.w - 20, box.y + box.h - 18);
+    ctx.fillText('© OpenStreetMap', box.x + box.w - 22, box.y + box.h - 20);
     ctx.textAlign = 'left';
-    segs = snap.segs.map((g) => ({ x1: g.x1 + box.x, y1: g.y1 + box.y, x2: g.x2 + box.x, y2: g.y2 + box.y, kmh: g.kmh }));
-    // contorno oscuro para que la línea resalte sobre el mapa
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(4,10,14,0.85)';
-    ctx.lineWidth = 22;
-    ctx.beginPath();
-    for (const g of segs) { ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); }
-    ctx.stroke();
-  } else {
-    segs = projectSegments(ride.points, box);
-  }
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 14;
-  for (const s of segs) {
-    ctx.strokeStyle = speedColor(s.kmh);
-    ctx.beginPath();
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
-    ctx.stroke();
-  }
-  if (segs.length) {
-    const dot = (x, y, color) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(x, y, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = '#f4f6f2';
-      ctx.stroke();
-    };
-    dot(segs[0].x1, segs[0].y1, '#3be0a8');
-    dot(segs[segs.length - 1].x2, segs[segs.length - 1].y2, '#ff5a3c');
   }
 
   // cifras

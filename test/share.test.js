@@ -49,3 +49,18 @@ test('nombre de archivo PNG seguro', () => {
   assert.equal(shareFileName('Vuelta de prueba'), 'vuelta-de-prueba.png');
   assert.equal(shareFileName('  '), 'ride.png');
 });
+
+test('routeRuns: el GPS cortado y las uniones quedan como huecos, no como tramo rodado', async () => {
+  const { routeRuns } = await import('../src/share.js');
+  const T = Date.UTC(2026, 11, 13, 13, 0);
+  const pts = [];
+  let lat = -33.40, t = T;
+  for (let i = 0; i < 100; i++) { pts.push({ lat, lon: -70.6, t }); lat -= 0.00018; t += 4000; } // ~2 km a 18 km/h
+  lat -= 0.03; t += 600e3; // salto de ~3,3 km: pantalla apagada
+  for (let i = 0; i < 100; i++) { pts.push({ lat, lon: -70.6, t }); lat -= 0.00018; t += 4000; }
+  pts[150].seg = true; // unión de dos rides
+  const { runs, gaps } = routeRuns(pts);
+  assert.equal(gaps.length, 2);
+  assert.equal(runs.length, 3);
+  for (const run of runs) for (const p of run) assert.ok(p.kmh > 15 && p.kmh < 21, String(p.kmh));
+});
