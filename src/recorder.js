@@ -60,6 +60,7 @@ export class Recorder {
   }
 
   #handle(pos) {
+    if (this.state !== 'recording') return; // un punto rezagado tras pausar no cuenta
     const c = pos.coords;
     const point = {
       lat: c.latitude,
