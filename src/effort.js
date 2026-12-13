@@ -140,3 +140,35 @@ export function hrSeries(points, maxN = 240) {
   const hrs = raw.map((r) => r.hr);
   return { pts, minHr: Math.min(...hrs), maxHr: Math.max(...hrs), totalKm: km };
 }
+
+// ---------- Escala de esfuerzo 1–10 ----------
+// La app estima el número con los indicadores (pulso o velocidad, calorías y pendiente, más la duración)
+// y el rider puede corregirlo con lo que sintió. Cada par de números corresponde a un nivel (1–2 Suave … 9–10 Máximo).
+export const RPE_TEXT = [
+  '',
+  'Paseo: podrías conversar sin esfuerzo',
+  'Muy cómodo, casi sin cansancio',
+  'Cómodo, respiras tranquilo',
+  'Puedes hablar con frases completas',
+  'Hablar ya cuesta un poco',
+  'Solo frases cortas',
+  'Duro: apenas unas palabras',
+  'Muy duro: cuesta sostenerlo',
+  'Casi al máximo',
+  'Lo diste todo',
+];
+const RPE_BP = [0, 25, 50, 80, 110, 150, 190, 235, 280, 340];
+
+export const clampRpe = (n) => Math.max(1, Math.min(10, Math.round(n) || 1));
+
+/** Número 1–10 a partir de la carga del ride (los cortes coinciden con los 5 niveles). */
+export function rpeFromScore(score) {
+  let n = 0;
+  for (const b of RPE_BP) if (score >= b) n += 1;
+  return clampRpe(n);
+}
+
+/** Nivel (Suave … Máximo) de un número 1–10. */
+export function rpeLevel(n) {
+  return LEVELS[Math.ceil(clampRpe(n) / 2) - 1];
+}

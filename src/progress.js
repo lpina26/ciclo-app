@@ -137,3 +137,53 @@ export function newRecords(ride, rides, { best5k } = {}) {
   }
   return out;
 }
+
+// ---------- Carga de entrenamiento: 7 días frente a 28 días ----------
+// Carga de un ride = minutos de entrenamiento × esfuerzo 1–10 (método de la sesión, de Foster).
+const DAY_MS = 24 * 3600000;
+const dayStart = (t) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+export function sessionLoad(movingMs, rpe) {
+  return movingMs > 0 && rpe > 0 ? (movingMs / 60000) * rpe : 0;
+}
+
+/**
+ * Serie diaria de los últimos `days` días: {t, load, acute (prom. 7 días), chronic (prom. 28 días)}.
+ * loadOf(ride) → carga del ride.
+ */
+export function loadSeries(rides, { now = Date.now(), days = 42, loadOf }) {
+  const span = days + 27;
+  const today = dayStart(now);
+  const first = today - (span - 1) * DAY_MS;
+  const daily = new Array(span).fill(0);
+  for (const r of rides) {
+    const i = Math.round((dayStart(r.startedAt) - first) / DAY_MS);
+    if (i >= 0 && i < span) daily[i] += loadOf(r);
+  }
+  const out = [];
+  for (let i = 27; i < span; i++) {
+    let a = 0;
+    let c = 0;
+    for (let k = 0; k < 28; k++) {
+      c += daily[i - k];
+      if (k < 7) a += daily[i - k];
+    }
+    out.push({ t: dayStart(first + i * DAY_MS + 3 * 3600000), load: daily[i], acute: a / 7, chronic: c / 28 });
+  }
+  return out;
+}
+
+/** Estado de la carga: compara el promedio de 7 días con el de 28 días. */
+export function loadStatus(acute, chronic) {
+  if (!(chronic > 0)) return acute > 0 ? { key: 'inicio', pct: null, label: 'Empezando', text: 'Sigue sumando salidas: con 4 semanas de registros la comparación es más precisa.' } : null;
+  const pct = acute / chronic - 1;
+  if (pct < -0.3) return { key: 'muy-bajo', pct, label: 'Muy por debajo', text: 'Esta semana entrenaste bastante menos que tu promedio del mes. Sirve para recuperar, pero si se mantiene vas a perder forma.' };
+  if (pct < -0.1) return { key: 'bajo', pct, label: 'Por debajo', text: 'Semana más liviana que tu promedio. Buen momento para recuperar o sumar una salida suave.' };
+  if (pct <= 0.1) return { key: 'estable', pct, label: 'En tu rango', text: 'Tu carga de la semana está en línea con tu último mes: así se progresa sin sobrecargar.' };
+  if (pct <= 0.3) return { key: 'alto', pct, label: 'Por encima', text: 'Estás entrenando más que tu promedio. Bien para progresar: cuida el sueño y la hidratación.' };
+  return { key: 'muy-alto', pct, label: 'Muy por encima', text: 'Subiste mucho la carga de golpe. Los aumentos bruscos elevan el riesgo de lesión: intercala días suaves.' };
+}

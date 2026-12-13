@@ -230,9 +230,93 @@
     .zbar i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
     .zone-row .zv { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
     .zone-note { margin: 2px 0 0; font-size: 11.5px; color: var(--ink-3); }
-    .finish-effort { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
-    .finish-effort:empty { display: none; }
-    .finish-effort b { color: #ff9a7a; }
+    /* escala de esfuerzo 1–10 */
+    .finish-rpe { margin: 0 0 12px; padding: 12px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+    .finish-rpe:empty { display: none; }
+    .rpe-h { display: grid; gap: 2px; margin-bottom: 10px; }
+    .rpe-h > b { font-size: 15px; }
+    .rpe-h span, .rpe-sub { font-size: 12.5px; color: var(--ink-3); }
+    .rpe-h span b, .rpe-sub b { color: var(--ink); }
+    .rpe-sub { margin: 0 0 12px; }
+    .rpe-scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; align-items: end; height: 118px; padding-top: 14px; touch-action: none; user-select: none; }
+    .rpe-b { position: relative; height: var(--h); min-height: 30px; border: 0; border-radius: 9px 9px 6px 6px; background: rgba(255, 255, 255, 0.07); color: var(--ink-3); font: 650 12px var(--font); display: flex; align-items: flex-end; justify-content: center; padding: 0 0 6px; cursor: pointer; transition: background 0.15s, transform 0.15s; }
+    .rpe-b.on { background: rgba(255, 122, 92, var(--o)); color: #fff; }
+    .rpe-b.sel { background: #ff7a5c; color: #1b0a05; transform: scaleY(1.04); transform-origin: bottom; box-shadow: 0 0 0 2px #ffd2c4, 0 8px 22px rgba(255, 122, 92, 0.45); }
+    .rpe-b:focus-visible { outline: 2px solid var(--volt); outline-offset: 2px; }
+    .rpe-app { position: absolute; top: -15px; left: 50%; transform: translateX(-50%); font: 700 8.5px var(--font); font-style: normal; letter-spacing: 0.06em; text-transform: uppercase; color: var(--volt); }
+    .rpe-groups { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 6px; font-size: 10px; color: var(--ink-3); text-align: center; }
+    .rpe-read { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.25); }
+    .rpe-n { font-family: var(--font-display); font-size: 40px; font-weight: 700; line-height: 1; color: #ff9a7a; min-width: 1.3em; text-align: center; }
+    .rpe-read strong { display: block; font-size: 16px; }
+    .rpe-read span { font-size: 12.5px; color: var(--ink-2); }
+    .rpe-meter { display: inline-flex; gap: 2px; }
+    .rpe-meter b { width: 9px; height: 7px; border-radius: 2px; background: rgba(255, 255, 255, 0.13); }
+    .rpe-meter b.on { background: #ff7a5c; }
+    .rpe-edit { margin-left: auto; height: 36px; padding: 0 12px; font-size: 12.5px; }
+    .effort.ask { background: linear-gradient(160deg, rgba(212, 255, 60, 0.1), rgba(212, 255, 60, 0.02) 60%), var(--surface-2); border-color: rgba(212, 255, 60, 0.35); }
+    .effort.ask .effort-lv b { color: var(--volt); }
+    .effort.ask .effort-main strong { font-size: 18px; }
+    .finish-rpe[data-ask="1"] { border-color: rgba(212, 255, 60, 0.45); box-shadow: 0 0 0 3px rgba(212, 255, 60, 0.08); }
+    .rpe-scale:not(.picked) .rpe-b:not(.on) { animation: rpe-hint 2.4s ease-in-out infinite; animation-delay: calc(var(--o) * 1s); }
+    @keyframes rpe-hint { 50% { background: rgba(255, 255, 255, 0.13); } }
+    @media (prefers-reduced-motion: reduce) { .rpe-scale .rpe-b { animation: none !important; } }
+    /* carga de entrenamiento */
+    .load { padding: 14px 14px 10px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); }
+    .load-h { display: grid; gap: 2px; }
+    .load-h strong { font-family: var(--font-display); font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .load-h strong i { font-style: normal; font-size: 11px; letter-spacing: -2px; color: var(--volt); }
+    .load[data-status="muy-bajo"] .load-h strong i, .load[data-status="bajo"] .load-h strong i { color: #7cc4ff; }
+    .load[data-status="muy-alto"] .load-h strong i { color: var(--hot); }
+    .load-h span { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+    .load-text { margin: 8px 0 6px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+    .ld-plot { position: relative; }
+    .ld-chart { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+    .ld-chart text { fill: var(--ink-3); font: 500 9px var(--font); }
+    .ld-chart .ld-lab { font-weight: 650; fill: var(--ink-2); }
+    .ld-chart .ld-lab.a { fill: var(--ink); }
+    .ld-bar { fill: rgba(255, 255, 255, 0.13); }
+    .ld-base { stroke: rgba(255, 255, 255, 0.14); }
+    .ld-7 { fill: none; stroke: var(--volt); stroke-width: 2; stroke-linejoin: round; }
+    .ld-28 { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.5; stroke-dasharray: 4 3; }
+    .ld-dot { fill: var(--volt); stroke: #14181b; stroke-width: 2; }
+    .ld-chart .cross { stroke: rgba(255, 255, 255, 0.4); }
+    .load-foot { margin: 4px 0 0; font-size: 11px; color: var(--ink-3); }
+    /* premios */
+    .medal { display: block; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45)); }
+    .medal.locked { filter: grayscale(1) brightness(0.55); opacity: 0.7; }
+    .aw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 6px; }
+    .aw { display: grid; justify-items: center; gap: 4px; padding: 0; background: none; border: 0; color: var(--ink-2); font: 600 11px/1.2 var(--font); text-align: center; cursor: pointer; }
+    .aw .medal { transition: transform 0.2s; }
+    .aw:hover .medal { transform: translateY(-2px) rotate(-3deg); }
+    .aw small { font-size: 10px; color: var(--ink-3); font-weight: 500; }
+    .aw.off { color: var(--ink-3); cursor: default; }
+    .aw-all { width: 100%; margin-top: 10px; height: 38px; font-size: 13px; }
+    .aw-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .aw.small { width: 76px; }
+    .aw-nexts { display: grid; gap: 8px; margin-top: 12px; }
+    .aw-nh { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+    .aw-next { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+    .aw-next > div { flex: 1; display: grid; gap: 4px; }
+    .aw-next b { font-size: 13px; }
+    .aw-next small { font-size: 11px; color: var(--ink-3); }
+    .aw-bar { height: 6px; border-radius: 0 4px 4px 0; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+    .aw-bar i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--volt); }
+    .award { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(5, 7, 8, 0.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+    .award[hidden] { display: none; }
+    .award-card { position: relative; width: min(420px, 100%); max-height: 90vh; overflow: auto; padding: 26px 22px 20px; border-radius: 28px; background: linear-gradient(180deg, #171c20, #0e1113); border: 1px solid var(--line-2); box-shadow: var(--shadow); text-align: center; }
+    .award-card .eyebrow { display: block; }
+    .award-card h2 { margin: 6px 0 4px; font-family: var(--font-display); font-size: 28px; }
+    .award-glow { position: absolute; inset: 0 0 auto; height: 280px; background: radial-gradient(closest-side, rgba(212, 255, 60, 0.22), transparent); pointer-events: none; }
+    .award[data-mode="new"] .award-glow { animation: glow 2.4s ease-in-out infinite; }
+    .aw-big { position: relative; display: grid; place-items: center; margin: 12px 0 6px; }
+    .award[data-mode="new"] .aw-big .medal { animation: medal-in 0.9s cubic-bezier(.2, 1.4, .4, 1) both; }
+    .aw-desc { margin: 0 0 16px; font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+    .award-actions { display: flex; gap: 8px; justify-content: center; }
+    .award-actions .btn { min-width: 130px; }
+    .aw-grid.all { grid-template-columns: repeat(3, 1fr); margin: 14px 0 16px; text-align: center; }
+    @keyframes medal-in { 0% { transform: scale(0.3) rotateY(-180deg); opacity: 0; } 100% { transform: none; opacity: 1; } }
+    @keyframes glow { 50% { opacity: 0.55; } }
+    @media (prefers-reduced-motion: reduce) { .award[data-mode="new"] .aw-big .medal, .award[data-mode="new"] .award-glow { animation: none; } }
     .weight label { display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); }
     .weight input { width: 66px; height: 30px; text-align: center; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); border-radius: 999px; color: var(--ink); font: 600 14px var(--font); font-variant-numeric: tabular-nums; }
     .weight input:focus { outline: 2px solid var(--volt); outline-offset: 2px; }
@@ -836,7 +920,7 @@
         <div><span class="eyebrow">Entrenamiento en pausa</span><h2 id="finish-title">¿Finalizar entrenamiento?</h2></div>
       </div>
       <div class="finish-stats" id="finish-stats"></div>
-      <p class="finish-effort" id="finish-effort"></p>
+      <div class="finish-rpe" id="finish-rpe"></div>
       <p class="finish-goal" id="finish-goal"></p>
       <p class="finish-note" id="finish-note"></p>
       <div class="finish-actions">
@@ -844,6 +928,30 @@
         <button class="btn" id="finish-resume" type="button">Reanudar entrenamiento</button>
         <button class="btn danger" id="finish-discard" type="button">Descartar entrenamiento</button>
       </div>
+    </div>
+  </section>
+
+  <section class="studio" id="rpe-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="rpe-title">
+    <div class="studio-card">
+      <div class="studio-head">
+        <div><span class="eyebrow">Nivel de esfuerzo</span><h2 id="rpe-title">¿Cómo lo sentiste?</h2></div>
+        <button class="icon-btn" id="rpe-close" type="button" aria-label="Cerrar">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="rpe-body"></div>
+      <div class="finish-actions">
+        <button class="btn primary" id="rpe-save" type="button">Guardar esfuerzo</button>
+        <button class="btn" id="rpe-clear" type="button">Usar el estimado por la app</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="award" id="award" hidden role="dialog" aria-modal="true" aria-label="Premio">
+    <div class="award-card">
+      <div class="award-glow" aria-hidden="true"></div>
+      <div id="award-body"></div>
+      <div class="award-actions" id="award-actions"></div>
     </div>
   </section>
 

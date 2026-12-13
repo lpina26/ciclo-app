@@ -6,9 +6,10 @@ import { LEVELS } from './workshop.js';
 import { renderRideVideo, FORMATS } from './studio.js';
 import { buildTimeline } from './cinema.js';
 import { rideMetrics, suggestCompletion, buildExtra } from './complete.js';
-import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES } from './effort.js';
+import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES, rpeFromScore, rpeLevel, RPE_TEXT, clampRpe } from './effort.js';
+import { AWARDS, awardById, earnedAwards, newAwards, nextAwards } from './awards.js';
 import { connectHrm, hasBluetooth } from './hrm.js';
-import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS } from './progress.js';
+import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad } from './progress.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos } from './photos.js';
@@ -634,8 +635,7 @@ function openFinish() {
   const r = goal.type !== 'none' && goal.value > 0
     ? recommend(goal, { distanceM: m.distanceM, movingMs: m.movingMs, kcal: m.kcal, avgKmh: m.avgKmh }, liveSplits)
     : null;
-  const ef = rideEffort(recorder.points, { hrMax: hrMaxFor({ hrMax }) });
-  $('#finish-effort').innerHTML = ef.score > 0 ? `${levelMeter(ef.level, 'lv big')}<span>Esfuerzo <b>${ef.label}</b> · ${ef.level}/5 · recuperación ~${ef.recoveryH} h</span>` : '';
+  renderFinishRpe(recorder.points);
   $('#finish-goal').textContent = r ? `${fmtGoal(goal)}. ${r.text.split('. ').slice(0, 2).join('. ')}` : '';
   const dead = Math.max(0, Date.now() - startedAt - trainMs);
   $('#finish-note').textContent = dead >= 60000 ? `Pausas y detenciones (${clockText(dead)}) no cuentan en tu tiempo ni en tu promedio.` : '';
@@ -698,7 +698,9 @@ function stopRide() {
     points,
     source: 'recorded',
     goal,
+    ...(finishRpe?.touched ? { rpe: finishRpe.value, rpeBy: 'rider' } : {}),
   };
+  finishRpe = null;
   startedAt = 0;
   els.coach.hidden = true;
   if (saveRide(ride)) {
@@ -707,6 +709,8 @@ function stopRide() {
     if (!recs.length) toast('Ride guardado');
     renderRides();
     openRide(ride.id);
+    if (needsRpe(ride)) openRpeDialog(ride.id);
+    else celebrateAwards(ride);
   } else {
     // El borrador se conserva: el ride no se pierde aunque no quepa en el almacenamiento.
     toast('No se pudo guardar: el almacenamiento del navegador está lleno', 4500);
@@ -1109,6 +1113,10 @@ function renderProgress(rides) {
     </div>
     ${recHtml ? `<div class="sec-h">Récords personales</div><div class="pg-recs">${recHtml}</div>` : ''}`;
 
+  root.insertAdjacentHTML('beforeend', loadHtml(rides) + awardsHtml(rides));
+  bindLoad(root);
+  bindAwards(root);
+
   // Tooltip por barra, con hover o toque. El área sensible es la columna entera, no solo la barra.
   const svg = root.querySelector('svg');
   const tip = root.querySelector('#pg-tip');
@@ -1167,6 +1175,7 @@ async function restoreFromFile(file) {
   try {
     const data = JSON.parse(await file.text());
     const res = restoreBackup(data);
+    markAwardsSeen();
     renderRides();
     const parts = [`${res.added} ${res.added === 1 ? 'ride restaurado' : 'rides restaurados'}`];
     if (res.skipped) parts.push(`${res.skipped} ya estaban`);
@@ -1194,29 +1203,6 @@ const levelMeter = (level, cls = 'lv') =>
 
 function effortFor(ride, m) {
   return rideEffort(ride.points, { hrMax: hrMaxFor({ hrMax }), extra: m.extra ? { movingMs: m.extra.movingMs, kmh: m.extra.kmh } : null });
-}
-
-function effortHtml(ride, m) {
-  const e = effortFor(ride, m);
-  if (!(e.score > 0)) return '';
-  const src = e.source === 'pulso'
-    ? `Según tu pulso (FC máx. ${e.hrMax} lpm${hrMax ? '' : ', estimada'})`
-    : 'Estimado con velocidad, calorías y pendiente. Con pulso del reloj o un pulsómetro es más preciso.';
-  return `
-    <div class="sec-h">Nivel de esfuerzo</div>
-    <div class="effort" data-level="${e.level}">
-      <div class="effort-top">
-        <div class="effort-lv"><b>${e.level}</b><span>/5</span></div>
-        <div class="effort-main">
-          <strong>${e.label}</strong>
-          ${levelMeter(e.level, 'lv big')}
-          <small>Carga ${Math.round(e.score)} · recuperación ~${e.recoveryH} h</small>
-        </div>
-      </div>
-      <p class="effort-tip">${e.tip}</p>
-      <p class="effort-src">${src}</p>
-    </div>
-    ${e.source === 'pulso' ? hrChartHtml(ride, e) + zonesHtml(e) : ''}`;
 }
 
 // Gráfico de pulso a lo largo del recorrido, con las bandas de zona de fondo.
@@ -1408,6 +1394,448 @@ hrmBtn.addEventListener('click', async () => {
     if (err.name !== 'NotFoundError') toast('No se pudo conectar el pulsómetro. Revisa que esté encendido y con Bluetooth.', 5000);
   }
 });
+
+// ---------- Escala de esfuerzo 1–10: la estima la app y el rider la puede ajustar ----------
+const autoRpeMemo = new Map();
+function autoRpe(r) {
+  const x = r.extra;
+  const key = `${r.id}:${r.points.length}:${hrMax || 0}:${x?.movingMs || 0}`;
+  if (!autoRpeMemo.has(key)) {
+    const extra = x?.movingMs > 0 ? { movingMs: x.movingMs, kmh: x.distanceM / 1000 / (x.movingMs / 3600000) } : null;
+    autoRpeMemo.set(key, rpeFromScore(rideEffort(r.points, { hrMax: hrMaxFor({ hrMax }), extra }).score));
+  }
+  return autoRpeMemo.get(key);
+}
+const rideRpe = (r) => r.rpe ?? autoRpe(r);
+// Sin pulso del reloj o del pulsómetro la app no puede medir bien el esfuerzo: se lo pregunta al rider.
+const hasHr = (points) => {
+  let n = 0;
+  for (const p of points) if (p.hr > 0) n += 1;
+  return n >= Math.max(10, points.length * 0.3);
+};
+const needsRpe = (r) => r.rpe == null && !hasHr(r.points);
+const rideLoad = (r) => sessionLoad((r.metrics?.movingMs || 0) + (r.extra?.movingMs || 0), rideRpe(r));
+
+const rpeMeter = (n) => `<i class="rpe-meter" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<b class="${i < n ? 'on' : ''}"></b>`).join('')}</i>`;
+
+// Escala táctil: 10 columnas que crecen; se toca o se desliza. Accesible como grupo de opciones.
+function rpeScaleHtml(value, suggested) {
+  const cols = Array.from({ length: 10 }, (_, i) => {
+    const n = i + 1;
+    return `<button type="button" class="rpe-b${value && n <= value ? ' on' : ''}${n === value ? ' sel' : ''}" role="radio" aria-checked="${n === value}" aria-label="${n}: ${rpeLevel(n).label}" data-n="${n}" style="--h:${28 + i * 8}%;--o:${0.35 + i * 0.065}">
+      ${n === suggested ? `<em class="rpe-app" title="Referencia de la app">${value ? 'app' : 'ref.'}</em>` : ''}<span>${n}</span></button>`;
+  }).join('');
+  return `<div class="rpe-scale" role="radiogroup" aria-label="Esfuerzo de 1 a 10">${cols}</div>
+    <div class="rpe-groups" aria-hidden="true"><span>Suave</span><span>Moderado</span><span>Exigente</span><span>Muy exigente</span><span>Máximo</span></div>
+    <div class="rpe-read"><b class="rpe-n">${value || '?'}</b><div><strong>${value ? rpeLevel(value).label : 'Toca un número'}</strong><span>${value ? RPE_TEXT[value] : '1 es un paseo; 10, todo lo que tenías'}</span></div></div>`;
+}
+
+function bindRpeScale(root, value, suggested, onChange) {
+  const scale = root.querySelector('.rpe-scale');
+  let cur = value;
+  const set = (n) => {
+    n = clampRpe(n);
+    root.querySelector('.rpe-scale').classList.add('picked');
+    if (n === cur) return;
+    cur = n;
+    scale.querySelectorAll('.rpe-b').forEach((b) => {
+      const k = Number(b.dataset.n);
+      b.classList.toggle('on', k <= n);
+      b.classList.toggle('sel', k === n);
+      b.setAttribute('aria-checked', String(k === n));
+    });
+    root.querySelector('.rpe-n').textContent = n;
+    root.querySelector('.rpe-read strong').textContent = rpeLevel(n).label;
+    root.querySelector('.rpe-read span').textContent = RPE_TEXT[n];
+    navigator.vibrate?.(8);
+    onChange(n);
+  };
+  const fromX = (x) => {
+    const r = scale.getBoundingClientRect();
+    return Math.floor(((x - r.left) / r.width) * 10) + 1;
+  };
+  let dragging = false;
+  scale.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    try { scale.setPointerCapture(e.pointerId); } catch { /* sin captura: igual funciona con toques */ }
+    set(fromX(e.clientX));
+  });
+  scale.addEventListener('pointermove', (e) => { if (dragging) set(fromX(e.clientX)); });
+  scale.addEventListener('pointerup', () => { dragging = false; });
+  scale.addEventListener('pointercancel', () => { dragging = false; });
+  scale.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); set(cur + 1); }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); set(cur - 1); }
+  });
+}
+
+// Calificación elegida en el diálogo de finalizar (se guarda solo si el rider la tocó).
+let finishRpe = null;
+function renderFinishRpe(points) {
+  const suggested = rpeFromScore(rideEffort(points, { hrMax: hrMaxFor({ hrMax }) }).score);
+  const withHr = hasHr(points);
+  finishRpe = { value: withHr ? suggested : null, touched: false };
+  const box = $('#finish-rpe');
+  box.dataset.ask = withHr ? '' : '1';
+  box.innerHTML = withHr
+    ? `<div class="rpe-h"><b>¿Cómo lo sentiste?</b><span>Con tu pulso, la app estima <b>${suggested}</b>. Toca o desliza si fue distinto.</span></div>${rpeScaleHtml(suggested, suggested)}`
+    : `<div class="rpe-h"><b>¿Qué tan duro fue?</b><span>Sin pulso del reloj la app no puede medir tu esfuerzo: califícalo tú. Según tu velocidad y la pendiente, la referencia es <b>${suggested}</b>.</span></div>${rpeScaleHtml(null, suggested)}`;
+  bindRpeScale(box, finishRpe.value, suggested, (n) => {
+    finishRpe = { value: n, touched: true };
+    box.dataset.ask = '';
+  });
+}
+
+// Diálogo para calificar (o cambiar) el esfuerzo de un ride guardado.
+let rpeEditing = null;
+function openRpeDialog(rideId) {
+  const ride = getRide(rideId);
+  if (!ride) return;
+  const suggested = autoRpe(ride);
+  const withHr = hasHr(ride.points);
+  rpeEditing = { id: rideId, value: ride.rpe ?? (withHr ? suggested : null) };
+  $('#rpe-body').innerHTML = `<p class="rpe-sub">${withHr
+    ? `Con tu pulso, la app estimó <b>${suggested}</b>. Tu sensación manda: ajústalo si fue distinto.`
+    : `Este ride no tiene pulso, así que la app no puede medir tu esfuerzo. Según velocidad y pendiente la referencia es <b>${suggested}</b>, pero tú sabes cómo lo sentiste.`}</p>${rpeScaleHtml(rpeEditing.value, suggested)}`;
+  bindRpeScale($('#rpe-body'), rpeEditing.value, suggested, (n) => { rpeEditing.value = n; });
+  $('#rpe-clear').hidden = ride.rpe == null;
+  $('#rpe-dialog').hidden = false;
+  $('#rpe-body .rpe-b.sel')?.focus();
+}
+function closeRpeDialog() {
+  $('#rpe-dialog').hidden = true;
+  rpeEditing = null;
+}
+function saveRpe(value) {
+  const ride = getRide(rpeEditing.id);
+  closeRpeDialog();
+  if (!ride) return;
+  if (value == null) {
+    delete ride.rpe;
+    delete ride.rpeBy;
+  } else {
+    ride.rpe = value;
+    ride.rpeBy = 'rider';
+  }
+  saveRide(ride);
+  toast(value == null ? 'Se usará el esfuerzo estimado por la app' : `Esfuerzo guardado: ${value} · ${rpeLevel(value).label}`);
+  celebrateAwards(ride);
+  renderRides();
+  openRide(ride.id);
+}
+$('#rpe-save').addEventListener('click', () => {
+  if (rpeEditing?.value == null) {
+    toast('Toca un número del 1 al 10');
+    return;
+  }
+  saveRpe(rpeEditing.value);
+});
+$('#rpe-clear').addEventListener('click', () => saveRpe(null));
+$('#rpe-close').addEventListener('click', closeRpeDialog);
+
+// Tarjeta de esfuerzo del detalle: número 1–10, nivel, quién lo determinó, carga y recuperación.
+function effortHtml(ride, m) {
+  const e = effortFor(ride, m);
+  const suggested = autoRpe(ride);
+  const rpe = ride.rpe ?? suggested;
+  const lv = rpeLevel(rpe);
+  const byRider = ride.rpe != null;
+  const load = rideLoad(ride);
+  if (needsRpe(ride)) {
+    return `
+    <div class="sec-h">Nivel de esfuerzo</div>
+    <div class="effort ask">
+      <div class="effort-top">
+        <div class="effort-lv"><b>?</b><span>/10</span></div>
+        <div class="effort-main">
+          <strong>Califica tu esfuerzo</strong>
+          <small>Este ride no tiene pulso: la app no puede medirlo sola. Referencia según velocidad y pendiente: ${suggested}.</small>
+        </div>
+        <button class="btn primary rpe-edit" type="button" data-ride="${ride.id}">Calificar</button>
+      </div>
+      <p class="effort-src">Tu calificación se usa para la carga de entrenamiento, la recuperación y los premios.</p>
+    </div>`;
+  }
+  const srcFull = byRider
+    ? `Calificado por ti · la app estimó ${suggested}${suggested !== rpe ? ` (${rpe > suggested ? 'lo sentiste más duro' : 'lo sentiste más fácil'} de lo que indican tus datos)` : ''}`
+    : e.source === 'pulso'
+      ? `Estimado por la app con tu pulso (FC máx. ${e.hrMax} lpm${hrMax ? '' : ', estimada'})`
+      : 'Estimado por la app con velocidad, calorías y pendiente';
+  return `
+    <div class="sec-h">Nivel de esfuerzo</div>
+    <div class="effort" data-level="${lv.level}">
+      <div class="effort-top">
+        <div class="effort-lv"><b>${rpe}</b><span>/10</span></div>
+        <div class="effort-main">
+          <strong>${lv.label}</strong>
+          ${rpeMeter(rpe)}
+          <small>Carga ${Math.round(load).toLocaleString('es-CL')} · recuperación ~${lv.recoveryH} h</small>
+        </div>
+        <button class="btn rpe-edit" type="button" data-ride="${ride.id}">${byRider ? 'Cambiar' : 'Calificar'}</button>
+      </div>
+      <p class="effort-tip">${lv.tip}</p>
+      <p class="effort-src">${srcFull}</p>
+    </div>
+    ${e.source === 'pulso' ? hrChartHtml(ride, e) + zonesHtml(e) : ''}`;
+}
+
+// ---------- Carga de entrenamiento: 7 días frente a 28 días ----------
+function loadHtml(rides) {
+  const series = loadSeries(rides, { days: 42, loadOf: rideLoad });
+  const last = series[series.length - 1];
+  const st = loadStatus(last.acute, last.chronic);
+  if (!st) return '';
+  const lastRide = rides.reduce((a, r) => (r.startedAt > a ? r.startedAt : a), 0);
+  const daysAgo = Math.floor((Date.now() - lastRide) / 86400000);
+  const ago = daysAgo <= 0 ? 'hoy' : daysAgo === 1 ? 'ayer' : `hace ${daysAgo} días`;
+  const W = 320, H = 110, top = 8, bottom = 16, right = 42;
+  const max = Math.max(...series.map((d) => Math.max(d.acute, d.chronic)), 1) * 1.15;
+  const maxBar = Math.max(...series.map((d) => d.load), 1);
+  const step = (W - right) / series.length;
+  const xc = (i) => i * step + step / 2;
+  const y = (v) => top + (H - top - bottom) * (1 - v / max);
+  const base = H - bottom;
+  const bars = series.map((d, i) => d.load > 0
+    ? `<rect class="ld-bar" x="${(xc(i) - step * 0.32).toFixed(1)}" width="${(step * 0.64).toFixed(1)}" y="${(base - (d.load / maxBar) * (H - top - bottom) * 0.55).toFixed(1)}" height="${((d.load / maxBar) * (H - top - bottom) * 0.55).toFixed(1)}" rx="1.5"/>` : '').join('');
+  const path = (k) => series.map((d, i) => `${i ? 'L' : 'M'}${xc(i).toFixed(1)},${y(d[k]).toFixed(1)}`).join('');
+  const ticks = series.map((d, i) => {
+    const dt = new Date(d.t);
+    return dt.getDay() === 1 && i < series.length - 3 ? `<text x="${xc(i)}" y="${H - 3}" text-anchor="middle">${fmtDate(d.t)}</text>` : '';
+  }).join('');
+  const lastI = series.length - 1;
+  let ya = y(last.acute) + 3.5;
+  let yc = y(last.chronic) + 3.5;
+  if (Math.abs(ya - yc) < 11) { if (ya < yc) { ya -= 5; yc += 5; } else { ya += 5; yc -= 5; } }
+  const pct = st.pct == null ? '' : `${st.pct > 0 ? '+' : '−'}${Math.abs(Math.round(st.pct * 100))} %`;
+  const arrow = { 'muy-bajo': '▼▼', bajo: '▼', estable: '●', alto: '▲', 'muy-alto': '▲▲', inicio: '●' }[st.key];
+  return `
+    <div class="sec-h">Carga de entrenamiento</div>
+    <div class="load" data-status="${st.key}">
+      <div class="load-h"><strong><i>${arrow}</i>${st.label}</strong><span>${pct ? `${pct} · ` : ''}carga de 7 días vs. 28 días</span></div>
+      <p class="load-text">Tu último ride fue ${ago}. ${st.text}</p>
+      <div class="ld-plot">
+        <svg class="ld-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Carga diaria de las últimas 6 semanas con promedios de 7 y 28 días">
+          ${bars}
+          <line class="ld-base" x1="0" x2="${W - right}" y1="${base}" y2="${base}"/>
+          <path class="ld-28" d="${path('chronic')}"/>
+          <path class="ld-7" d="${path('acute')}"/>
+          <circle cx="${xc(lastI)}" cy="${y(last.acute)}" r="3.5" class="ld-dot"/>
+          <text class="ld-lab a" x="${xc(lastI) + 7}" y="${ya}">7 días</text>
+          <text class="ld-lab" x="${xc(lastI) + 7}" y="${yc}">28 días</text>
+          ${ticks}
+          <line class="cross" x1="0" x2="0" y1="${top}" y2="${base}" visibility="hidden"/>
+          <rect class="ld-hit" x="0" y="0" width="${W - right}" height="${H}" fill="transparent"/>
+        </svg>
+        <div class="pg-tip ld-tip" hidden></div>
+      </div>
+      <p class="load-foot">Carga = minutos de entrenamiento × esfuerzo (1–10). Las barras son la carga de cada día.</p>
+    </div>`;
+}
+
+function bindLoad(root) {
+  const svg = root.querySelector('.ld-chart');
+  if (!svg) return;
+  const rides = listRides();
+  const series = loadSeries(rides, { days: 42, loadOf: rideLoad });
+  const W = 320, right = 42;
+  const step = (W - right) / series.length;
+  const tip = root.querySelector('.ld-tip');
+  const cross = svg.querySelector('.cross');
+  const plot = root.querySelector('.ld-plot');
+  const move = (ev) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((ev.clientX - r.left) / r.width) * W;
+    const i = Math.max(0, Math.min(series.length - 1, Math.floor(vx / step)));
+    const d = series[i];
+    const x = i * step + step / 2;
+    cross.setAttribute('x1', x);
+    cross.setAttribute('x2', x);
+    cross.setAttribute('visibility', 'visible');
+    const dayRides = rides.filter((rr) => new Date(rr.startedAt).toDateString() === new Date(d.t).toDateString());
+    tip.innerHTML = `<b>${new Date(d.t).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' })}</b><br><span>${d.load > 0 ? `Carga del día ${Math.round(d.load)} · ${dayRides.length} ${dayRides.length === 1 ? 'ride' : 'rides'}` : 'Sin rides'}</span><br><span>Prom. 7 días ${Math.round(d.acute)} · 28 días ${Math.round(d.chronic)}</span>`;
+    const pr = plot.getBoundingClientRect();
+    tip.style.left = `${Math.min(Math.max((x / W) * r.width + r.left - pr.left, 100), pr.width - 100)}px`;
+    tip.style.top = `${Math.max(58, r.top - pr.top + 52)}px`;
+    tip.hidden = false;
+  };
+  const hit = svg.querySelector('.ld-hit');
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => {
+    tip.hidden = true;
+    cross.setAttribute('visibility', 'hidden');
+  });
+}
+
+// ---------- Premios por logros: medallas hexagonales propias ----------
+const TIER_COLORS = {
+  bronce: ['#f6caa4', '#a8673a', '#5a3218'],
+  plata: ['#f5f8fa', '#97a3ad', '#46505a'],
+  oro: ['#fff0b3', '#d9a21b', '#6b4b00'],
+  volt: ['#f4ffc2', '#a6d400', '#3d5200'],
+};
+const AWARD_ICONS = {
+  bike: '<circle cx="6" cy="16" r="3.2"/><circle cx="18" cy="16" r="3.2"/><path d="M6 16l4-7h5l3 7M10 9l3 7h-3M14 6h2"/>',
+  road: '<path d="M8 21l3-18M16 21l-3-18M12 7v2M12 12v2M12 17v2"/>',
+  mountain: '<path d="M3 19l6-10 4 6 3-4 5 8z"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/>',
+  flame: '<path d="M12 21c-4 0-6.5-2.6-6.5-6 0-3.5 2.6-5.2 3.6-8.5 2.2 1.6 3 3.6 3 5.3 1-.8 1.6-2 1.8-3.4 2.4 1.8 4.6 4.1 4.6 6.9 0 3.3-2.5 5.7-6.5 5.7z"/>',
+  stack: '<path d="M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4"/>',
+  bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/>',
+};
+const awardValueText = (a) => {
+  if (a.id === 'record') return ['PR', 'récord'];
+  if (a.id === 'first') return ['1', 'ride'];
+  if (a.id === 'limit') return ['10', 'de 10'];
+  if (a.id === 'early') return ['7', 'am'];
+  return [a.value.toLocaleString('es-CL'), a.unit];
+};
+let medalSeq = 0;
+function medalSvg(a, { locked = false, size = 96 } = {}) {
+  const id = `md${++medalSeq}`;
+  const [hi, mid, lo] = TIER_COLORS[a.tier];
+  const [val, unit] = awardValueText(a);
+  const hex = (r) => Array.from({ length: 6 }, (_, i) => {
+    const ang = (Math.PI / 3) * i - Math.PI / 2;
+    return `${(50 + r * Math.cos(ang)).toFixed(2)},${(50 + r * Math.sin(ang)).toFixed(2)}`;
+  }).join(' ');
+  const fs = val.length > 4 ? 17 : val.length > 2 ? 21 : 26;
+  return `<svg class="medal${locked ? ' locked' : ''}" viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true">
+    <defs>
+      <linearGradient id="${id}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${hi}"/><stop offset=".55" stop-color="${mid}"/><stop offset="1" stop-color="${lo}"/></linearGradient>
+      <linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20262b"/><stop offset="1" stop-color="#0c0f11"/></linearGradient>
+    </defs>
+    <polygon points="${hex(47)}" fill="url(#${id}a)"/>
+    <polygon points="${hex(39)}" fill="url(#${id}b)" stroke="${lo}" stroke-width="1"/>
+    <polygon points="${hex(35)}" fill="none" stroke="url(#${id}a)" stroke-width=".8" opacity=".55"/>
+    <g transform="translate(40 21) scale(.84)" fill="none" stroke="url(#${id}a)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${AWARD_ICONS[a.icon]}</g>
+    <text x="50" y="${61 + (26 - fs) / 3}" text-anchor="middle" font-family="Barlow Condensed, system-ui, sans-serif" font-weight="700" font-size="${fs}" fill="url(#${id}a)">${val}</text>
+    <text x="50" y="74" text-anchor="middle" font-family="Barlow, system-ui, sans-serif" font-weight="600" font-size="7.5" letter-spacing="1.2" fill="${hi}" opacity=".8">${unit.toUpperCase()}</text>
+  </svg>`;
+}
+
+function awardsHtml(rides) {
+  const earned = earnedAwards(rides, { best5k });
+  const next = nextAwards(rides, earned).slice(0, 3);
+  const recent = [...earned].reverse();
+  const shown = recent.slice(0, 8);
+  const medals = shown.map((e) => {
+    const a = awardById(e.id);
+    return `<button class="aw" type="button" data-award="${a.id}" data-ride="${e.rideId}" data-at="${e.at}">${medalSvg(a, { size: 72 })}<span>${a.title}</span></button>`;
+  }).join('');
+  const nextHtml = next.map(({ award: a, current, progress }) => `
+    <div class="aw-next">
+      ${medalSvg(a, { locked: true, size: 44 })}
+      <div><b>${a.title}</b><span class="aw-bar"><i style="width:${(progress * 100).toFixed(1)}%"></i></span>
+      <small>${a.kind === 'rides' ? `${current} de ${a.value}` : `${fmtNum(current)} de ${a.value.toLocaleString('es-CL')} ${a.unit}`}</small></div>
+    </div>`).join('');
+  return `
+    <div class="sec-h">Premios · ${earned.length} de ${AWARDS.length}</div>
+    ${earned.length ? `<div class="aw-grid">${medals}</div>` : '<p class="empty">Tu primer premio llega con tu primer ride.</p>'}
+    ${earned.length > 8 ? `<button class="btn aw-all" type="button">Ver todos los premios</button>` : ''}
+    ${nextHtml ? `<div class="aw-nexts"><span class="aw-nh">Próximos premios</span>${nextHtml}</div>` : ''}`;
+}
+
+function bindAwards(root) {
+  root.querySelectorAll('.aw').forEach((b) => b.addEventListener('click', () => showAward(awardById(b.dataset.award), { rideId: b.dataset.ride, at: Number(b.dataset.at) })));
+  root.querySelector('.aw-all')?.addEventListener('click', showAllAwards);
+}
+
+// Vitrina completa: ganados y por ganar.
+function showAllAwards() {
+  const earned = new Map(earnedAwards(listRides(), { best5k }).map((e) => [e.id, e]));
+  $('#award-body').innerHTML = `<span class="eyebrow">Tus premios</span><h2>${earned.size} de ${AWARDS.length}</h2>
+    <div class="aw-grid all">${AWARDS.map((a) => {
+      const e = earned.get(a.id);
+      return `<div class="aw${e ? '' : ' off'}">${medalSvg(a, { locked: !e, size: 64 })}<span>${a.title}</span><small>${e ? fmtDate(e.at) : a.desc}</small></div>`;
+    }).join('')}</div>`;
+  $('#award-actions').innerHTML = '<button class="btn primary" id="award-ok" type="button">Cerrar</button>';
+  $('#award-ok').addEventListener('click', closeAward);
+  $('#award').dataset.mode = 'all';
+  $('#award').hidden = false;
+}
+
+// Una medalla en grande: al ganarla (celebración) o al tocarla en la vitrina.
+let awardQueue = [];
+function showAward(a, { rideId, at, fresh = false, idx = 0, total = 1 } = {}) {
+  const box = $('#award');
+  box.dataset.mode = fresh ? 'new' : 'view';
+  $('#award-body').innerHTML = `
+    <span class="eyebrow">${fresh ? (total > 1 ? `¡Nuevo premio! · ${idx + 1} de ${total}` : '¡Nuevo premio!') : 'Premio'}</span>
+    <div class="aw-big">${medalSvg(a, { size: 190 })}</div>
+    <h2>${a.title}</h2>
+    <p class="aw-desc">${a.desc}${at ? ` Lo ganaste el ${new Date(at).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' })}.` : ''}</p>`;
+  $('#award-actions').innerHTML = `
+    ${!fresh && rideId && rideId !== openId ? '<button class="btn" id="award-ride" type="button">Ver el ride</button>' : ''}
+    <button class="btn primary" id="award-ok" type="button">${fresh && idx + 1 < total ? 'Siguiente' : fresh ? '¡Genial!' : 'Cerrar'}</button>`;
+  $('#award-ok').addEventListener('click', () => {
+    if (fresh && awardQueue.length) {
+      const nx = awardQueue.shift();
+      showAward(nx.award, nx.opts);
+    } else closeAward();
+  });
+  $('#award-ride')?.addEventListener('click', () => {
+    closeAward();
+    openRide(rideId);
+  });
+  box.hidden = false;
+  $('#award-ok').focus();
+}
+function closeAward() {
+  $('#award').hidden = true;
+  awardQueue = [];
+}
+
+// Al guardar o calificar un ride: muestra los premios nuevos, uno tras otro, con voz y vibración.
+function celebrateAwards(ride) {
+  const rides = listRides();
+  const fresh = newAwards(ride, rides, { best5k });
+  if (!fresh.length) return [];
+  const known = new Set(ride.awards || []);
+  const unseen = fresh.filter((a) => !known.has(a.id));
+  ride.awards = fresh.map((a) => a.id);
+  saveRide(ride);
+  if (!unseen.length) return [];
+  const items = unseen.map((a, i) => ({ award: a, opts: { rideId: ride.id, at: ride.startedAt, fresh: true, idx: i, total: unseen.length } }));
+  const first = items.shift();
+  awardQueue = items;
+  showAward(first.award, first.opts);
+  navigator.vibrate?.([60, 40, 60, 40, 60, 40, 260]);
+  speak(unseen.length === 1 ? `Ganaste un premio: ${unseen[0].title}.` : `Ganaste ${unseen.length} premios. ${unseen.map((a) => a.title).join(', ')}.`);
+  return unseen;
+}
+$('#award').addEventListener('click', (e) => { if (e.target.id === 'award') closeAward(); });
+
+// Premios ya ganados en rides anteriores (o restaurados) se marcan como vistos: no se celebran de nuevo.
+function markAwardsSeen() {
+  const rides = listRides();
+  const byRide = new Map();
+  for (const e of earnedAwards(rides, { best5k })) {
+    if (!byRide.has(e.rideId)) byRide.set(e.rideId, []);
+    byRide.get(e.rideId).push(e.id);
+  }
+  for (const r of rides) {
+    const ids = byRide.get(r.id) || [];
+    const have = new Set(r.awards || []);
+    if (ids.some((id) => !have.has(id))) {
+      r.awards = [...new Set([...have, ...ids])];
+      saveRide(r);
+    }
+  }
+}
+
+// Medallas ganadas en un ride, en su detalle.
+function rideAwardsHtml(ride) {
+  const mine = earnedAwards(listRides(), { best5k }).filter((e) => e.rideId === ride.id);
+  if (!mine.length) return '';
+  return `<div class="sec-h">Premios de este ride</div><div class="aw-row">${mine.map((e) => {
+    const a = awardById(e.id);
+    return `<button class="aw small" type="button" data-award="${a.id}" data-ride="${e.rideId}" data-at="${e.at}">${medalSvg(a, { size: 56 })}<span>${a.title}</span></button>`;
+  }).join('')}</div>`;
+}
 
 // Reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones para el próximo entrenamiento.
 function fiveKmHtml(ride, m) {
@@ -1792,8 +2220,10 @@ function openRide(id) {
        </svg>`
     : '';
   const legendHtml = '<div class="sec-h">Ruta por velocidad</div><div class="legend"><span>5 km/h</span><i></i><span>35+ km/h</span></div>';
-  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
+  els.detailProfile.innerHTML = legendHtml + profHtml + effortHtml(ride, m) + rideAwardsHtml(ride) + fiveKmHtml(ride, m) + splitsHtml(ride.points) + climbsHtml(ride.points);
   bindHrChart(els.detailProfile, ride);
+  bindAwards(els.detailProfile);
+  els.detailProfile.querySelector('.rpe-edit')?.addEventListener('click', () => openRpeDialog(ride.id));
   els.detail.hidden = false;
   renderPhotos(ride.id);
   mapView.setTrack(ride.points);
@@ -1902,6 +2332,8 @@ async function importFile(file) {
     renderRides();
     openRide(ride.id);
     toast('Ride importado');
+    if (needsRpe(ride)) openRpeDialog(ride.id);
+    else celebrateAwards(ride);
   } catch {
     toast('Ese archivo no tiene un recorrido válido (GPX, TCX o FIT con GPS)', 4500);
   }
@@ -1990,6 +2422,11 @@ onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio 
 await initStore();
 // pide al navegador no borrar los datos de Rodada aunque falte espacio
 navigator.storage?.persist?.().catch(() => {});
+// primera vez con premios: los de rides que ya existían no se celebran como nuevos
+if (!localStorage.getItem('ciclo:awards-init')) {
+  markAwardsSeen();
+  localStorage.setItem('ciclo:awards-init', '1');
+}
 renderRides();
 showRecover();
 
