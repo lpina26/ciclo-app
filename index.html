@@ -10,7 +10,7 @@
   <title>Rodada · Rides</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20512%20512'%3E%3Cdefs%3E%0A%3CradialGradient%20id%3D'f-disc'%20cx%3D'0.3'%20cy%3D'0.3'%20r%3D'0.85'%3E%3Cstop%20offset%3D'0'%20stop-color%3D'%232a4419'%2F%3E%3Cstop%20offset%3D'1'%20stop-color%3D'%2314220f'%2F%3E%3C%2FradialGradient%3E%0A%3C%2Fdefs%3E%0A%3Crect%20width%3D'512'%20height%3D'512'%20rx%3D'118'%20fill%3D'%23000'%2F%3E%0A%3Ccircle%20cx%3D'256'%20cy%3D'256'%20r%3D'214'%20fill%3D'url(%23f-disc)'%2F%3E%0A%3Cg%20transform%3D'translate(256%20262)%20scale(0.84)%20translate(-258%20-256)'%3E%3Cg%20fill%3D'none'%20stroke%3D'%23a6ff2e'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%0A%3Cpath%20d%3D'M100%20326a60%2060%200%201%200%20120%200a60%2060%200%201%200-120%200M296%20326a60%2060%200%201%200%20120%200a60%2060%200%201%200-120%200'%20stroke-width%3D'24'%2F%3E%3Cpath%20d%3D'M193%20276L228%20222M342%20268L338%20252'%20stroke-width%3D'24'%2F%3E%3Cpath%20d%3D'M228%20222L318%20186'%20stroke-width%3D'56'%2F%3E%3Cpath%20d%3D'M228%20222L300%20262'%20stroke-width%3D'46'%2F%3E%3Cpath%20d%3D'M300%20262L258%20318'%20stroke-width%3D'36'%2F%3E%3Cpath%20d%3D'M318%20186L338%20252'%20stroke-width%3D'34'%2F%3E%0A%3C%2Fg%3E%3Cpath%20d%3D'M336%20146a32%2032%200%201%200%2064%200a32%2032%200%201%200-64%200'%20fill%3D'%23a6ff2e'%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <style>
     @font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/barlow-condensed-latin-500-normal.woff2") format("woff2"); }
     @font-face { font-family: "Barlow Condensed"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); }
@@ -1388,7 +1388,7 @@
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+  <script src="vendor/maplibre-gl.js"></script>
   <script type="module" src="src/app.js"></script>
   <script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js");</script>
 </body>

@@ -163,7 +163,17 @@ let tickTimer = 0;
 let lastRender = 0;
 let wakeLock = null;
 
-const mapView = createMap($('#map'), { maplibregl: window.maplibregl });
+// Si el mapa no puede iniciarse (la librería no cargó o el teléfono no tiene WebGL),
+// la app sigue funcionando sin él: se puede grabar igual.
+const noMap = () => new Proxy(function () {}, { get: (_, k) => (k === 'map' ? noMap() : () => undefined), apply: () => undefined });
+let mapView;
+try {
+  mapView = createMap($('#map'), { maplibregl: window.maplibregl });
+} catch (err) {
+  console.warn('Mapa no disponible:', err);
+  mapView = noMap();
+  document.body.dataset.nomap = '1';
+}
 
 let weightKg = getWeight() ?? DEFAULT_WEIGHT_KG;
 els.weight.value = weightKg;
@@ -3690,6 +3700,7 @@ $('#brand').addEventListener('click', () => {
 
 setControls('idle');
 setStatus('idle', 'Listo');
+if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
 onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio disponible', 5000));
 await initStore();
 // pide al navegador no borrar los datos de Rodada aunque falte espacio

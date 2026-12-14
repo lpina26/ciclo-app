@@ -1,7 +1,7 @@
 // Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
 // Los datos de rides viven en localStorage; aquí sólo se guardan archivos.
 
-const SHELL_CACHE = 'ciclo-shell-v31';
+const SHELL_CACHE = 'ciclo-shell-v32';
 const TILE_CACHE = 'ciclo-tiles-v1';
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
@@ -53,8 +53,8 @@ const SHELL = [
   './src/recorder.js',
   './src/store.js',
   './src/map.js',
-  'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css',
-  'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js',
+  './vendor/maplibre-gl.css',
+  './vendor/maplibre-gl.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -91,10 +91,15 @@ async function tileFirst(req) {
   }
 }
 
-// App y CDN: red primero; si no hay conexión, la copia guardada.
+// Un archivo de la app que llega vacío está roto (pasó con un despliegue trabado de GitHub Pages):
+// no se guarda ni se usa si hay una copia buena.
+const isEmpty = (res) => res.headers.get('content-length') === '0';
+
+// App y CDN: red primero; si no hay conexión o llega vacío, la copia guardada.
 function networkFirst(req) {
   return fetch(req)
     .then((res) => {
+      if (res.ok && isEmpty(res)) return caches.match(req).then((hit) => hit || res);
       if (res.ok) {
         const copy = res.clone();
         caches.open(SHELL_CACHE).then((c) => c.put(req, copy));
