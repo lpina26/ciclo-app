@@ -909,6 +909,32 @@
       *, *::before, *::after { animation: none !important; transition: none !important; }
     }
   </style>
+<script>
+/* Diagnóstico: si la app falla, muestra el error en pantalla en vez de quedar muerta sin aviso. */
+(function () {
+  function show(msg) {
+    var b = document.getElementById('diag-bar');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'diag-bar';
+      b.setAttribute('role', 'alert');
+      b.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:99999;padding:10px 12px;border-radius:12px;background:#2a0d0d;color:#ffd7d0;font:13px/1.35 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.5)';
+      document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(b); });
+      if (document.body) document.body.appendChild(b);
+    }
+    b.textContent = msg + ' (toca para cerrar)';
+    b.onclick = function () { b.remove(); };
+  }
+  window.addEventListener('error', function (e) { show('Error: ' + (e.message || 'desconocido')); });
+  window.addEventListener('unhandledrejection', function (e) {
+    var m = String(e.reason && (e.reason.message || e.reason));
+    if (m.indexOf('ServiceWorker') === -1) show('Error: ' + m); // el registro del servicio sin conexión no es fatal
+  });
+  setTimeout(function () {
+    if (!window.__rodadaReady) show('La app no terminó de cargar. Revisa la conexión o borra los datos del sitio en Ajustes › Safari.');
+  }, 8000);
+})();
+</script>
 </head>
 <body data-state="idle">
   <div id="map" role="region" aria-label="Mapa del recorrido"></div>

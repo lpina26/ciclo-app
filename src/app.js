@@ -1,4 +1,5 @@
 // Punto de entrada: conecta la interfaz con grabación, métricas, mapa y almacenamiento.
+window.__rodadaReady = true; // el diagnóstico de index.html avisa si esto nunca llega
 import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG } from './metrics.js';
 import { elevationPath } from './profile.js';
 import { splitsFor, detectClimbs } from './analysis.js';
