@@ -33,6 +33,7 @@ import {
   initStore, onStoreError, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
+import { backupDue, backupAgeText } from './backup.js';
 import { shareCardBlob, achievementsCardBlob, medalBoardBlob, shareFileName } from './share.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -848,6 +849,7 @@ function stopRide() {
     else celebrateAwards(ride);
     celebrateChallenges(ride);
     bikeAlerts(ride);
+    setTimeout(maybeRemindBackup, 7000); // después de las celebraciones y el aviso de "Ride guardado"
   } else {
     // El borrador se conserva: el ride no se pierde aunque no quepa en el almacenamiento.
     toast('No se pudo guardar: el almacenamiento del navegador está lleno', 4500);
@@ -1441,12 +1443,36 @@ function renderProgress(rides) {
 }
 
 // ---------- Respaldo: descargar y restaurar ----------
+const BACKUP_KEY = 'ciclo:last-backup';     // cuándo se descargó el último respaldo
+const REMINDED_KEY = 'ciclo:backup-reminded'; // cuándo se avisó por última vez
+let storageProtected = false;              // el navegador aceptó no borrar los datos
+
+const storedNumber = (key) => { try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; } };
+const storeNumber = (key, value) => { try { localStorage.setItem(key, String(value)); } catch { /* sin espacio: sólo se pierde el recordatorio */ } };
+
 function renderBackupInfo(rides) {
   const bytes = new Blob([JSON.stringify(rides)]).size;
   const mb = bytes / 1048576;
   $('#backup-info').textContent = rides.length
-    ? `${rides.length} ${rides.length === 1 ? 'ride' : 'rides'} · ${mb < 0.1 ? 'menos de 0,1' : fmtNum(mb)} MB en este teléfono. Descarga un respaldo y guárdalo en Drive o iCloud.`
+    ? `${rides.length} ${rides.length === 1 ? 'ride' : 'rides'} · ${mb < 0.1 ? 'menos de 0,1' : fmtNum(mb)} MB en este teléfono. Descarga un respaldo y guárdalo en Drive o iCloud. ${backupAgeText(storedNumber(BACKUP_KEY))}${storageProtected ? ' El navegador aceptó guardarlos sin borrado automático.' : ''}`
     : 'Tus rides se guardan en este teléfono. Restaura un respaldo si cambiaste de equipo.';
+}
+
+function markBackupDone() {
+  storeNumber(BACKUP_KEY, Date.now());
+  renderBackupInfo(listRides());
+}
+
+// Aviso suave: si hay rides y hace más de una semana del último respaldo, se recuerda (como mucho una vez al día).
+function maybeRemindBackup() {
+  const due = backupDue({
+    ridesCount: listRides().length,
+    lastBackupAt: storedNumber(BACKUP_KEY),
+    lastRemindedAt: storedNumber(REMINDED_KEY),
+  });
+  if (!due) return;
+  storeNumber(REMINDED_KEY, Date.now());
+  toast('Descarga un respaldo de tus rides: Historial → Respaldo → Descargar', 6000);
 }
 
 async function downloadBackup() {
@@ -1457,12 +1483,14 @@ async function downloadBackup() {
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: 'Respaldo de Rodada' });
+      markBackupDone();
       return;
     } catch (err) {
       if (err.name === 'AbortError') return;
     }
   }
   downloadBlob(blob, name);
+  markBackupDone();
   toast(`Respaldo descargado: ${data.rides.length} rides`);
 }
 
@@ -3703,8 +3731,9 @@ setStatus('idle', 'Listo');
 if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
 onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio disponible', 5000));
 await initStore();
-// pide al navegador no borrar los datos de Rodada aunque falte espacio
-navigator.storage?.persist?.().catch(() => {});
+// pide al navegador no borrar los datos de Rodada aunque falte espacio; si lo acepta, se muestra en Respaldo
+navigator.storage?.persist?.().then((ok) => { storageProtected = ok === true; renderBackupInfo(listRides()); }).catch(() => {});
+setTimeout(maybeRemindBackup, 3000);
 // primera vez con premios: los de rides que ya existían no se celebran como nuevos
 if (!localStorage.getItem('ciclo:awards-init')) {
   markAwardsSeen();
