@@ -1,0 +1,30 @@
+Rodada
+Copyright © 2026 L. Pina (GitHub: lpina26). Todos los derechos reservados.
+
+Este repositorio y todo su contenido (código fuente, diseño, interfaz, textos,
+íconos, nombre y logotipo "Rodada") son obra protegida de su autor.
+
+Que el código sea visible aquí NO otorga ninguna licencia. Sin autorización
+previa y por escrito del autor, no se permite copiar, modificar, distribuir,
+publicar, sublicenciar, vender ni usar este software o partes de él, ni crear
+obras derivadas, en todo o en parte, con o sin fines comerciales.
+
+Se permite únicamente ver el código en GitHub y usar la aplicación publicada
+en https://lpina26.github.io/ciclo-app/ para uso personal.
+
+Componentes de terceros incluidos, que conservan su propia licencia:
+- vendor/maplibre-gl.js y vendor/maplibre-gl.css: MapLibre GL JS, licencia BSD-3-Clause.
+- vendor/mp4-muxer.mjs: mp4-muxer, licencia MIT.
+- vendor/exifr.mjs: exifr, licencia MIT.
+  (los textos completos de estas licencias están en vendor/ y fonts/)
+- fonts/: Barlow Condensed e Inter, licencia SIL Open Font License 1.1.
+- Mapas: © colaboradores de OpenStreetMap; imágenes satelitales de Esri.
+
+Para permisos o licencias comerciales, contactar al autor a través de GitHub (lpina26).
+
+---
+
+English summary: Copyright © 2026 L. Pina. All rights reserved. No license is
+granted to copy, modify, distribute or use this code, in whole or in part,
+without the author's prior written permission. Third-party components listed
+above keep their own licenses.

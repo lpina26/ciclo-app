@@ -1,9 +1,12 @@
 <!doctype html>
+<!-- Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización. -->
 <html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#07090b">
+  <meta name="author" content="L. Pina">
+  <meta name="copyright" content="© 2026 L. Pina. Todos los derechos reservados.">
   <meta name="description" content="Graba tus rides en bicicleta, mira tu recorrido sobre el mapa, calorías, potencia estimada y exporta GPX.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -892,6 +895,7 @@
     .backup-info b { font-size: 13px; color: var(--ink-2); }
     .backup-actions { display: flex; gap: 8px; }
     .backup-actions .btn { height: 38px; padding: 0 12px; font-size: 13px; cursor: pointer; }
+    .legal { margin: 22px 0 6px; text-align: center; font-size: 11px; letter-spacing: 0.02em; color: var(--ink-3); opacity: 0.7; }
     .streets-card { margin-top: 10px; }
     .streets-card.on .backup-info b::after { content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--volt); box-shadow: 0 0 8px var(--volt); vertical-align: 1px; }
     .street-chip { display: inline-flex; align-items: center; gap: 7px; margin: 9px 0 0; padding: 6px 12px 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--ink-2); font: 600 12.5px/1.2 Inter, system-ui, sans-serif; cursor: pointer; transition: background 0.2s, color 0.2s, border-color 0.2s; }
@@ -1291,6 +1295,7 @@
           <ul id="trash-list"></ul>
         </div>
         <div id="workshop" class="workshop"></div>
+        <p class="legal">Rodada © 2026 L. Pina · Todos los derechos reservados</p>
       </div>
     </div>
   </section>

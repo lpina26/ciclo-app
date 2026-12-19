@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Nivel de esfuerzo del ride. Funciones puras.
 // Con pulso (reloj, pulsómetro o archivo): carga por zonas de frecuencia cardíaca (método de Edwards):
 // minutos en cada zona × 1..5. Sin pulso: se estima con la intensidad metabólica (MET) de cada tramo,

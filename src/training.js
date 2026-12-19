@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Entrenamiento: reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones según el objetivo.
 // Funciones puras: se usan en vivo, en el detalle del ride y en el video.
 import { computeMetrics, haversine } from './metrics.js';

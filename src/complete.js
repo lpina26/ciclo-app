@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Completar un recorrido que se cortó (batería agotada en el teléfono o el reloj) con datos del rider.
 // El tramo que faltó se guarda aparte (ride.extra) y se suma a las métricas; los puntos GPS no se inventan.
 import { computeMetrics, haversine, metForKmh, DEFAULT_WEIGHT_KG } from './metrics.js';

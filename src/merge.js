@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Unir dos rides en uno: por ejemplo, cuando la app se cerró a mitad de la salida y quedó en dos partes.
 // Funciones puras: no guardan nada; app.js guarda el resultado y borra el ride que se absorbió.
 

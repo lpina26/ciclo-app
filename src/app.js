@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Punto de entrada: conecta la interfaz con grabación, métricas, mapa y almacenamiento.
 window.__rodadaReady = true; // el diagnóstico de index.html avisa si esto nunca llega
 import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG } from './metrics.js';

@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Informe del ride: ideas concretas para entrenar mejor, con el lugar exacto de la ruta.
 // Dónde acelerar, cómo subir, cómo administrar el ritmo y, si la ruta se repite,
 // dónde se ganó o perdió tiempo frente a la mejor pasada. Funciones puras.

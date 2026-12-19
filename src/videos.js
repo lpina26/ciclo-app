@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Videos creados del ride: se guardan en el teléfono (IndexedDB) para no volver a renderizarlos.
 // Una base propia, para no tocar la de las fotos.
 

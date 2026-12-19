@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Plan de entrenamiento por objetivo: semanas progresivas con semana de descarga, ajustadas a tu nivel actual.
 // Funciones puras.
 const WEEK_MS = 7 * 24 * 3600000;

@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Contenido del taller: guías de básico a avanzado, averías en ruta, seguridad y cursos.
 // Datos estáticos; no requieren conexión. Los enlaces abren sitios externos.
 

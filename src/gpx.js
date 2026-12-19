@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Generación y lectura básica de GPX 1.1. Sin dependencias de navegador.
 
 const escapeXml = (s) =>

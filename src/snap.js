@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Ajuste a calles ("map matching") con Mapbox: el recorrido GPS se envía al servicio, que lo
 // compara con el mapa de calles y devuelve la ruta por donde realmente se pasó.
 // Solo cambia el dibujo: km, tiempos, récords e informes siguen saliendo del GPS original,

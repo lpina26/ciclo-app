@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Recorrido 3D: cálculos puros para mover la cámara a lo largo de la ruta.
 // Sin dependencias del navegador; se prueban en Node.
 import { haversine } from './metrics.js';

@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Guarda rides y un borrador del ride en curso en el navegador.
 // Los rides van en IndexedDB (sin el límite de ~5 MB de localStorage); se leen a una caché en memoria
 // al iniciar, así el resto de la app los consulta sin esperar. Sin IndexedDB (o en Node) se usa localStorage.

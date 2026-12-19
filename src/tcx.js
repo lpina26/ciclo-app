@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Lector TCX (Garmin Connect, Polar, Samsung Health): puntos con pulso, cadencia y potencia.
 
 const num = (re, s) => {

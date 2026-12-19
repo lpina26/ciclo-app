@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Elección de la voz para los avisos hablados: español latinoamericano primero, el de España al final.
 // Funciones puras sobre la lista de speechSynthesis.getVoices().
 

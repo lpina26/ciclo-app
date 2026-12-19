@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Perfil de altitud a lo largo del recorrido, como trazo SVG. Función pura.
 import { haversine } from './metrics.js';
 

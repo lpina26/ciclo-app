@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Retos mensuales: metas del mes calculadas desde tu historial (un poco más que tu promedio),
 // fijas durante todo el mes. Funciones puras.
 import { extraTotals } from './complete.js';

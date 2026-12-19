@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Mantenimiento de la bici: km desde el último cambio de cada componente. Funciones puras.
 import { extraTotals } from './complete.js';
 export const DEFAULT_PARTS = [

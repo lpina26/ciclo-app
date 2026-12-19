@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Análisis del recorrido: parciales por kilómetro y subidas sostenidas. Funciones puras.
 import { haversine, smoothEle, fmtPace, MAX_GAP_S, GAP_RIDE_KMH } from './metrics.js';
 

@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Cálculos puros sobre una lista de puntos GPS. Sin dependencias de navegador.
 // Punto: { lat, lon, t (ms epoch), ele (metros o null), acc (metros o null) }
 

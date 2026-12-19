@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Recordatorio de respaldo: un ride borrado por error o un cambio de equipo no debe costar el historial.
 export const BACKUP_EVERY_MS = 7 * 24 * 3600000; // con esta antigüedad se pide un respaldo nuevo
 export const REMIND_EVERY_MS = 24 * 3600000;     // como mucho un aviso por día

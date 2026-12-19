@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Guion del video del ride: escenas, cámara cinematográfica suavizada, pausas en fotos y avisos.
 // Puro (sin navegador): recibe puntos y devuelve, para cada instante, dónde va la cámara y qué mostrar.
 import { bearingDeg, cumulativeM } from './flyover.js';

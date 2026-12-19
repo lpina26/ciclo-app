@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Mapa con MapLibre GL, recorrido, posición actual y marcadores de inicio y fin. Solo navegador.
 // Fuente de teselas: OpenStreetMap. Antes de publicar a usuarios reales hay que
 // cambiar a un proveedor de teselas propio o comercial (ver docs/ARQUITECTURA.md).

@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Premios por logros. Funciones puras: se recalculan desde los rides, en orden cronológico,
 // y cada premio queda asociado al ride en que se ganó.
 import { extraTotals } from './complete.js';

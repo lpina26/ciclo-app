@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Lector de archivos FIT (Garmin, Coros, Wahoo, Suunto, Wear OS): extrae los puntos del recorrido
 // con pulso, cadencia y potencia. Formato binario documentado en el FIT SDK; implementación propia.
 

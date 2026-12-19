@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Fotos del ride: se leen en el navegador, se guardan como miniatura en IndexedDB y no salen del teléfono.
 import { parse } from '../vendor/exifr.mjs';
 import { nearestIndex, nearestIndexByTime } from './flyover.js';

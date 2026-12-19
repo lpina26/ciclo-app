@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Pulsómetro por Bluetooth (servicio estándar Heart Rate): bandas de pecho, brazaletes y relojes
 // que transmiten el pulso. Funciona en Chrome para Android y escritorio; Safari de iPhone no tiene Web Bluetooth.
 

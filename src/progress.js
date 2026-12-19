@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Progreso: totales por semana, racha, récords personales y récords nuevos. Funciones puras.
 import { haversine, MOVING_KMH, MAX_GAP_S } from './metrics.js';
 

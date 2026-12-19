@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Línea del recorrido para el 3D y los videos: una sola línea continua y suavizada,
 // con un color para la ida y otro para la vuelta que se funden en el punto de retorno.
 import { haversine } from './metrics.js';

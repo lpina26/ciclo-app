@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Lectura del GPS del dispositivo y acumulación de puntos. Solo navegador.
 
 const DRAFT_EVERY = 5; // frecuente: si se acaba la batería se pierde lo mínimo // cada cuántos puntos se avisa para guardar un borrador

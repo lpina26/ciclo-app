@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Segmentos propios: las subidas que haces seguido se detectan solas y se cronometran en cada pasada,
 // como un segmento personal. Funciones puras.
 import { detectClimbs } from './analysis.js';

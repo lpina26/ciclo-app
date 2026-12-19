@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Seguridad: detección de caídas con el acelerómetro y mensaje con la ubicación. Lógica pura.
 
 /**

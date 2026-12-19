@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // ¿Estás avanzando? Lo usa la pausa automática.
 // Se mide la distancia en una ventana de unos 8 s y no entre dos puntos seguidos: con ±25 m de precisión
 // el GPS salta cada segundo, y comparar punto a punto hacía que pedalear a 25 km/h pareciera estar detenido.

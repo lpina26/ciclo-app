@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Estudio de video: dibuja el ride cuadro por cuadro sobre un mapa satelital 3D y lo exporta en MP4 (H.264).
 // Cada cuadro espera a que el mapa termine de cargar: el video sale fluido y nítido aunque la red sea lenta.
 import { Muxer, ArrayBufferTarget } from '../vendor/mp4-muxer.mjs';

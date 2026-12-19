@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Clima y viento para el ciclista. Datos de Open-Meteo (gratis, sin cuenta). Lo demás son funciones puras.
 // Privacidad: la ubicación se redondea a 2 decimales (~1 km) antes de pedir el pronóstico.
 

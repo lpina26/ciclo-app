@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Tarjeta para compartir: el recorrido coloreado por velocidad con las cifras principales.
 // Las funciones de cálculo son puras y se prueban en Node; shareCardBlob necesita el navegador.
 import { speedSegments } from './analysis.js';

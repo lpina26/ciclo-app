@@ -1,3 +1,4 @@
+// Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Descartados: un ride descartado o eliminado no se borra de verdad. Queda aquí 30 días por si fue un error.
 // Una base propia (IndexedDB), separada de los rides y de las fotos.
 
