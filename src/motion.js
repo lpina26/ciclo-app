@@ -12,7 +12,8 @@ export function isMoving(point, all, { windowMs = MOVE_WINDOW_MS, minKmh = RESUM
   let ref = null;
   for (let i = all.length - 2; i >= 0; i--) {
     const p = all[i];
-    if (point.t - p.t > windowMs) break;
+    // tras un hueco del GPS no hay puntos en la ventana: se compara con el último que llegó
+    if (point.t - p.t > windowMs) { if (!ref) ref = p; break; }
     ref = p;
     if (p.seg) break;
   }
@@ -23,4 +24,16 @@ export function isMoving(point, all, { windowMs = MOVE_WINDOW_MS, minKmh = RESUM
   const kmh = (d / dt) * 3.6;
   // el avance tiene que superar el ruido típico de la precisión del GPS
   return kmh >= minKmh && d >= Math.max(5, Math.min(point.acc ?? 0, 30) * 0.5);
+}
+
+export const AUTO_PAUSE_MS = 8000;
+
+/**
+ * ¿Pausar ahora? Solo con evidencia: tienen que haber llegado puntos del GPS durante `pauseMs`
+ * sin avance. Si el GPS deja de enviar (Safari lo hace a menudo mientras pedaleas), no se pausa:
+ * el silencio no prueba que estés detenido.
+ */
+export function shouldAutoPause({ lastMoveAt, lastPointAt, pauseMs = AUTO_PAUSE_MS }) {
+  if (!lastMoveAt || !lastPointAt) return false;
+  return lastPointAt - lastMoveAt >= pauseMs;
 }

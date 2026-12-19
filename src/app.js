@@ -27,7 +27,7 @@ import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
-import { isMoving, RESUME_KMH } from './motion.js';
+import { isMoving, shouldAutoPause, RESUME_KMH } from './motion.js';
 import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
@@ -160,6 +160,7 @@ const AUTO_PAUSE_MS = 8000;
 let autoPauseOn = getAutoPause();
 let autoPaused = false;
 let lastMoveAt = 0;   // performance.now() del último avance real
+let lastPointAt = 0;  // performance.now() del último punto que entregó el GPS
 let startedAt = 0;
 let tickTimer = 0;
 let lastRender = 0;
@@ -412,8 +413,10 @@ function setAutoPaused(on) {
 function checkAutoPause() {
   // con la pantalla apagada no se decide nada: al volver, resolveHidden ve qué pasó en el hueco
   if (!autoPauseOn || autoPaused || recorder.state !== 'recording' || !lastMoveAt || hidden || document.hidden) return;
+  // solo con evidencia: puntos que siguen llegando sin avance. Si el GPS se calla (Safari lo hace
+  // a menudo mientras pedaleas), no se pausa: el silencio no prueba que estés detenido.
+  if (!shouldAutoPause({ lastMoveAt, lastPointAt, pauseMs: AUTO_PAUSE_MS })) return;
   const now = performance.now();
-  if (now - lastMoveAt < AUTO_PAUSE_MS) return;
   // el tiempo detenido no cuenta: se suma solo hasta el último avance
   activeMs += Math.max(0, lastMoveAt - activeSince);
   activeSince = now;
@@ -440,6 +443,7 @@ const recorder = new Recorder({
     // pulso del pulsómetro Bluetooth, si hay una lectura reciente
     if (liveHr && performance.now() - liveHr.at < 5000) point.hr = liveHr.bpm;
     resolveHidden(point);
+    lastPointAt = performance.now();
     if (startedAt) {
       liveSegmentsFeed(point);
       feedFallSpeed(all);
@@ -715,6 +719,7 @@ function startRide() {
   if (!recorder.start()) return;
   activeSince = performance.now();
   lastMoveAt = performance.now();
+  lastPointAt = 0; // la pausa automática espera puntos nuevos de este tramo
   setAutoPaused(false);
   clearInterval(tickTimer);
   tickTimer = setInterval(updateClock, 250);

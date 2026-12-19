@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isMoving } from '../src/motion.js';
+import { isMoving, shouldAutoPause } from '../src/motion.js';
 
 // Un punto por segundo, avanzando `kmh` hacia el sur, con precisión `acc` metros.
 function track(kmh, n, { acc = 25, jitterM = 0, t0 = 1_000_000 } = {}) {
@@ -49,4 +49,25 @@ test('un corte de tramo no se usa como referencia', () => {
   // el punto de corte está a mitad de la ventana: la referencia empieza en él, no antes
   pts[pts.length - 4].seg = true;
   assert.equal(isMoving(pts.at(-1), pts), true);
+});
+
+test('tras un hueco del GPS, si te moviste lejos cuenta como avance', () => {
+  // Safari dejó 15 s sin enviar posición mientras pedaleabas a 25 km/h (unos 104 m)
+  const a = { lat: -33.4, lon: -70.6, acc: 10, t: 1_000_000 };
+  const b = { lat: -33.4 - 104 / 111320, lon: -70.6, acc: 10, t: 1_015_000 };
+  assert.equal(isMoving(b, [a, b]), true);
+});
+
+test('si el GPS se calla no se pausa: el silencio no prueba que estés detenido', () => {
+  // último avance y último punto al mismo tiempo; luego, nada del GPS
+  assert.equal(shouldAutoPause({ lastMoveAt: 1000, lastPointAt: 1000 }), false);
+});
+
+test('con puntos llegando 8 s sin avance, sí se pausa', () => {
+  assert.equal(shouldAutoPause({ lastMoveAt: 1000, lastPointAt: 9000 }), true);
+  assert.equal(shouldAutoPause({ lastMoveAt: 1000, lastPointAt: 8000 }), false);
+});
+
+test('sin ningún punto del tramo todavía, no se pausa', () => {
+  assert.equal(shouldAutoPause({ lastMoveAt: 5000, lastPointAt: 0 }), false);
 });
