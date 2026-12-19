@@ -27,6 +27,7 @@ import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
+import { isMoving, RESUME_KMH } from './motion.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
@@ -155,7 +156,6 @@ let activeSince = 0;  // inicio del tramo activo actual
 // Pausa automática: si no avanzas en AUTO_PAUSE_MS el cronómetro se congela (desde el último avance)
 // y vuelve a correr apenas pedaleas. Así el tiempo cuenta solo lo que entrenaste.
 const AUTO_PAUSE_MS = 8000;
-const RESUME_KMH = 4;
 let autoPauseOn = getAutoPause();
 let autoPaused = false;
 let lastMoveAt = 0;   // performance.now() del último avance real
@@ -408,15 +408,6 @@ function setAutoPaused(on) {
   document.body.classList.toggle('autopaused', on);
 }
 
-// ¿Este punto es avance real? Velocidad desde el punto anterior, filtrando el ruido del GPS.
-function isMoving(point, all) {
-  const prev = all[all.length - 2];
-  if (!prev || point.seg || !(point.t > prev.t)) return false;
-  const step = haversine(prev, point);
-  const kmh = (step / ((point.t - prev.t) / 1000)) * 3.6;
-  return kmh >= RESUME_KMH && step >= Math.max(3, Math.min(point.acc ?? 0, 30) * 0.4);
-}
-
 function checkAutoPause() {
   // con la pantalla apagada no se decide nada: al volver, resolveHidden ve qué pasó en el hueco
   if (!autoPauseOn || autoPaused || recorder.state !== 'recording' || !lastMoveAt || hidden || document.hidden) return;
@@ -432,9 +423,15 @@ function checkAutoPause() {
 }
 
 // Guarda el ride en curso para no perderlo si la página se cierra o se recarga.
+let draftWarned = false;
 function persistDraft() {
   if (!startedAt || !recorder.points.length) return;
-  saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal, state: recorder.state });
+  const ok = saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal, state: recorder.state });
+  // si no se puede guardar el borrador, el ride se pierde al cerrar la página: avisar una vez
+  if (!ok && !draftWarned) {
+    draftWarned = true;
+    toast('No puedo guardar el ride en curso: revisa el espacio del teléfono y guarda el ride pronto.', 7000);
+  }
 }
 
 const recorder = new Recorder({
@@ -2988,6 +2985,8 @@ function photoCaption(points, r) {
 }
 
 $('#btn-photo').addEventListener('click', () => { capturing = true; });
+// Con la pantalla bloqueada para el bolsillo también se puede fotografiar, sin desbloquear.
+$('#rest-photo').addEventListener('click', () => { capturing = true; $('#live-photo-input').click(); });
 $('#live-photo-input').addEventListener('change', async (e) => {
   capturing = false;
   const files = [...(e.target.files || [])];

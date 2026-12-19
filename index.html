@@ -79,6 +79,8 @@
     .locate:hover { filter: brightness(1.15); }
     .locate:active { transform: scale(0.92); }
     /* cámara: visible solo con un ride en curso, bajo el botón de ubicación */
+    .rest-photo { margin-top: 22px; display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 999px; border: 1px solid #3a4a14; background: #111506; color: #d4ff3c; font: inherit; font-size: 15px; cursor: pointer; touch-action: manipulation; }
+    .rest-photo svg { width: 20px; height: 20px; }
     .cam-btn { top: 206px; cursor: pointer; display: none; }
     .cam-btn svg { width: 23px; height: 23px; }
     body[data-state="recording"] .cam-btn, body[data-state="paused"] .cam-btn { display: grid; }
@@ -1363,6 +1365,10 @@
       </div>
       <p class="rest-next" id="rest-next"></p>
       <p class="rest-hint" id="rest-hint">Bloqueada para el bolsillo · GPS grabando</p>
+      <button class="rest-photo" id="rest-photo" type="button" aria-label="Tomar una foto del ride sin desbloquear">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>
+        <span>Foto</span>
+      </button>
     </div>
     <div class="slide" id="rest-slide">
       <button class="slide-knob" id="rest-knob" type="button" aria-label="Desbloquear: desliza a la derecha o pulsa Enter">

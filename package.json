@@ -5,7 +5,7 @@
   "description": "App de rides en bicicleta: grabación GPS, métricas y exportación GPX.",
   "type": "module",
   "scripts": {
-    "test": "node --test test/metrics.test.js test/gpx.test.js test/store.test.js test/recorder.test.js test/profile.test.js test/analysis.test.js test/share.test.js test/flyover.test.js test/cinema.test.js test/watch.test.js test/training.test.js test/complete.test.js test/progress.test.js test/effort.test.js test/awards.test.js test/coach.test.js test/weather.test.js test/voice.test.js test/merge.test.js test/backup.test.js test/shell.test.js"
+    "test": "node --test test/metrics.test.js test/gpx.test.js test/store.test.js test/recorder.test.js test/profile.test.js test/analysis.test.js test/share.test.js test/flyover.test.js test/cinema.test.js test/watch.test.js test/training.test.js test/complete.test.js test/progress.test.js test/effort.test.js test/awards.test.js test/coach.test.js test/weather.test.js test/voice.test.js test/merge.test.js test/backup.test.js test/shell.test.js test/motion.test.js"
   },
   "engines": {
     "node": ">=18"
