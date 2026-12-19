@@ -21,7 +21,7 @@ import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
-import { addPhotos, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
+import { addPhotos, addClip, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
 import { saveVideo, listVideos, deleteVideo, deleteRideVideos } from './videos.js';
 import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
@@ -3052,17 +3052,41 @@ async function refreshLivePhotos() {
   const items = rows.map((r) => {
     const url = URL.createObjectURL(r.blob);
     liveUrls.push(url);
-    return { id: r.id, url, lat: pts[r.idx].lat, lon: pts[r.idx].lon, cap: photoCaption(pts, r) };
+    const video = r.video ? URL.createObjectURL(r.video) : null;
+    if (video) liveUrls.push(video);
+    return { id: r.id, url, video, lat: pts[r.idx].lat, lon: pts[r.idx].lon, cap: photoCaption(pts, r) };
   });
   mapView.setPhotos(items.map((it, i) => ({ ...it, onClick: () => openViewer(items, i, { onDelete: refreshLivePhotos }) })));
 }
 
 function photoCaption(points, r) {
   const hora = new Date(r.t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
-  return r.idx != null ? `Km ${fmtKm(kmAt(points, r.idx))} · ${hora}` : `Sin ubicar · ${hora}`;
+  const kind = r.kind === 'video' ? `Video${r.durationS ? ` de ${Math.round(r.durationS)} s` : ''} · ` : '';
+  return r.idx != null ? `${kind}Km ${fmtKm(kmAt(points, r.idx))} · ${hora}` : `${kind}Sin ubicar · ${hora}`;
 }
 
 $('#btn-photo').addEventListener('click', () => { capturing = true; });
+$('#btn-video').addEventListener('click', () => { capturing = true; });
+$('#rest-video').addEventListener('click', () => { capturing = true; $('#live-video-input').click(); });
+$('#live-video-input').addEventListener('change', async (e) => {
+  capturing = false;
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file || !startedAt) return;
+  const pts = recorder.points;
+  if (!pts.length) {
+    toast('Espera la señal del GPS para ubicar el video en el recorrido');
+    return;
+  }
+  toast('Guardando video…', 2000);
+  const res = await addClip({ id: liveRideKey(startedAt) }, pts, file);
+  if (!res.ok) {
+    toast(`No se pudo guardar el video: ${res.reason}`, 4500);
+    return;
+  }
+  toast(`Video guardado en el km ${fmtKm(computeMetrics(pts, { weightKg }).distanceM)}`);
+  refreshLivePhotos();
+});
 // Con la pantalla bloqueada para el bolsillo también se puede fotografiar, sin desbloquear.
 $('#rest-photo').addEventListener('click', () => { capturing = true; $('#live-photo-input').click(); });
 $('#live-photo-input').addEventListener('change', async (e) => {
@@ -3097,7 +3121,21 @@ function openViewer(items, i, { onDelete } = {}) {
 }
 function showViewerPhoto() {
   const it = viewer.items[viewer.i];
-  $('#viewer-img').src = it.url;
+  const vid = $('#viewer-video');
+  vid.pause();
+  if (it.video) {
+    $('#viewer-img').hidden = true;
+    $('#viewer-img').removeAttribute('src');
+    vid.hidden = false;
+    vid.src = it.video;
+    vid.play().catch(() => {});
+  } else {
+    vid.hidden = true;
+    vid.removeAttribute('src');
+    $('#viewer-img').hidden = false;
+    $('#viewer-img').src = it.url;
+  }
+  $('#viewer-del').textContent = it.video ? 'Quitar video' : 'Quitar foto';
   $('#viewer-cap').textContent = `${it.cap}${viewer.items.length > 1 ? ` · ${viewer.i + 1} de ${viewer.items.length}` : ''}`;
   $('#viewer-prev').hidden = viewer.i === 0;
   $('#viewer-next').hidden = viewer.i >= viewer.items.length - 1;
@@ -3111,13 +3149,15 @@ function stepViewer(d) {
 function closeViewer() {
   $('#viewer').hidden = true;
   $('#viewer-img').removeAttribute('src');
+  $('#viewer-video').pause();
+  $('#viewer-video').removeAttribute('src');
 }
 $('#viewer-close').addEventListener('click', closeViewer);
 $('#viewer-prev').addEventListener('click', () => stepViewer(-1));
 $('#viewer-next').addEventListener('click', () => stepViewer(1));
 $('#viewer-del').addEventListener('click', async () => {
   const it = viewer.items[viewer.i];
-  if (!it || !confirm('¿Quitar esta foto del ride?')) return;
+  if (!it || !confirm(`¿Quitar ${it.video ? 'este video' : 'esta foto'} del ride?`)) return;
   await deletePhoto(it.id);
   closeViewer();
   viewer.onDelete?.();
@@ -3160,15 +3200,17 @@ async function renderPhotos(rideId) {
   for (const r of rows) {
     const url = URL.createObjectURL(r.blob);
     photoUrls.push(url);
-    const item = { id: r.id, url, cap: photoCaption(ride.points, r) };
+    const video = r.video ? URL.createObjectURL(r.video) : null;
+    if (video) photoUrls.push(video);
+    const item = { id: r.id, url, video, cap: photoCaption(ride.points, r) };
     const at = items.push(item) - 1;
     if (r.idx != null && ride.points[r.idx]) placed.push({ ...item, lat: ride.points[r.idx].lat, lon: ride.points[r.idx].lon, at });
     const fig = document.createElement('figure');
-    fig.className = 'ph';
-    fig.innerHTML = `<img alt="Foto del ride" src="${url}"><span>${SOURCE_LABEL[r.source] ?? 'Sin ubicar'}</span><button type="button" aria-label="Quitar foto"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    fig.className = video ? 'ph is-video' : 'ph';
+    fig.innerHTML = `<img alt="${video ? 'Video' : 'Foto'} del ride" src="${url}"><span>${video ? 'Video · ' : ''}${SOURCE_LABEL[r.source] ?? 'Sin ubicar'}</span><button type="button" aria-label="Quitar ${video ? 'video' : 'foto'}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
     fig.querySelector('img').addEventListener('click', () => openViewer(items, at, { onDelete: () => renderPhotos(rideId) }));
     fig.querySelector('button').addEventListener('click', async () => {
-      if (!confirm('¿Quitar esta foto del ride?')) return;
+      if (!confirm(`¿Quitar ${video ? 'este video' : 'esta foto'} del ride?`)) return;
       await deletePhoto(r.id);
       renderPhotos(rideId);
     });

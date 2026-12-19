@@ -246,8 +246,8 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       photoMarkers = list.map((ph, i) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.className = 'map-ph';
-        el.setAttribute('aria-label', `Ver foto ${i + 1}`);
+        el.className = ph.video ? 'map-ph is-video' : 'map-ph';
+        el.setAttribute('aria-label', ph.video ? `Ver video ${i + 1}` : `Ver foto ${i + 1}`);
         el.innerHTML = `<img alt="" src="${ph.url}">`;
         el.addEventListener('click', (e) => { e.stopPropagation(); ph.onClick?.(); });
         return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([ph.lon, ph.lat]).addTo(map);
