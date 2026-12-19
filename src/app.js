@@ -3282,8 +3282,12 @@ async function openFlyover() {
   els.detail.hidden = true;
   mapView.setTerrain(true);
   mapView.setFlyMode(true);
-  setPlaying(true);
   fly.raf = requestAnimationFrame(flyTick);
+  // no arranca a medias: espera las imágenes satelitales del primer tramo (como mucho 5 s)
+  const opened = fly;
+  toast('Cargando mapa satelital 3D…', 2500);
+  await mapView.waitTiles(5000);
+  if (fly === opened && !fly.playing && fly.p === 0) setPlaying(true);
 }
 
 function closeFlyover() {

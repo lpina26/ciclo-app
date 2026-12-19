@@ -4,6 +4,7 @@
 
 import { speedSegments } from './analysis.js';
 import { smoothCamera } from './flyover.js';
+import { smoothRoute, turnPoint, routeGradient, sliceLine, colorAt } from './routeline.js';
 
 const SAT_TILES = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];
 
@@ -26,7 +27,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
           attribution: '© OpenStreetMap',
         },
       },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-brightness-max': 0.55, 'raster-contrast': 0.18 } }],
+      layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0b0f13' } }, { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-brightness-max': 0.55, 'raster-contrast': 0.18 } }],
     },
     center,
     zoom,
@@ -54,6 +55,22 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         'line-color': ['interpolate', ['linear'], ['get', 'kmh'], 5, '#7fd3ff', 15, '#d4ff3c', 25, '#ffb547', 35, '#ff5a3c'],
       },
     });
+    // Vista 3D: una sola línea suavizada y continua, fina, con color de ida y de vuelta
+    map.addSource('route', { type: 'geojson', data: EMPTY, lineMetrics: true });
+    const round = { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' };
+    map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient(), 'line-width': 11, 'line-blur': 7, 'line-opacity': 0.4 } });
+    map.addLayer({ id: 'route-halo', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ solid: 'rgba(3,16,24,0.45)' }), 'line-width': 5.5, 'line-blur': 1 } });
+    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient(), 'line-width': 3 } });
+    // punta: une el trazo (que se rehace unas 8 veces por segundo) con el ciclista en cada cuadro
+    map.addSource('route-tip', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'tip-glow', type: 'line', source: 'route-tip', layout: round, paint: { 'line-color': '#3ddcff', 'line-width': 11, 'line-blur': 7, 'line-opacity': 0.4 } });
+    map.addLayer({ id: 'tip-halo', type: 'line', source: 'route-tip', layout: round, paint: { 'line-color': 'rgba(3,16,24,0.45)', 'line-width': 5.5, 'line-blur': 1 } });
+    map.addLayer({ id: 'tip-line', type: 'line', source: 'route-tip', layout: round, paint: { 'line-color': '#3ddcff', 'line-width': 3 } });
+    // el ciclista en la vista 3D: un punto con halo suave que viaja sobre la línea
+    map.addSource('rider', { type: 'geojson', data: EMPTY });
+    const riderLayout = { visibility: 'none' };
+    map.addLayer({ id: 'rider-halo', type: 'circle', source: 'rider', layout: riderLayout, paint: { 'circle-radius': 16, 'circle-color': '#d4ff3c', 'circle-opacity': 0.16, 'circle-blur': 0.6, 'circle-pitch-alignment': 'map' } });
+    map.addLayer({ id: 'rider-dot', type: 'circle', source: 'rider', layout: riderLayout, paint: { 'circle-radius': 6, 'circle-color': '#d4ff3c', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map' } });
     map.addSource('ends', { type: 'geojson', data: EMPTY });
     map.addLayer({
       id: 'ends',
@@ -121,6 +138,12 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
     if (pendingExtra) applyExtra(pendingExtra);
   });
 
+  // Ejecuta fn cuando las capas propias ya existen (tras 'load'); si ya están, de inmediato.
+  function whenLayersReady(fn) {
+    if (ready) fn();
+    else map.once('ready-layers', fn);
+  }
+
   // Tramos agregados por el rider (inicio y/o final): línea punteada y un punto donde salió o terminó.
   function applyExtra(list) {
     const feats = [];
@@ -145,6 +168,49 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         geometry: { type: 'LineString', coordinates: [s.a, s.b] },
       })),
     });
+    routePoints = points;
+    if (flyOn) applyRoute();
+  }
+
+  // Línea suavizada de la vista 3D (solo se calcula al entrar al 3D, no en cada punto GPS)
+  let routePoints = [];
+  let flyOn = false;
+  function applyRoute() {
+    const points = routePoints;
+    if (points.length < 2) {
+      map.getSource('route')?.setData(EMPTY);
+      return;
+    }
+    const line = smoothRoute(points);
+    const turn = turnPoint(points);
+    routeLine = { line, turn: turn ? line.fracAt(turn.dist) : null, shown: -1, at: 0, tipColor: '' };
+    map.getSource('route')?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line.coords } });
+    revealRoute(0);
+  }
+  // La línea se dibuja solo hasta el ciclista: aparece a medida que avanza.
+  let routeLine = null;
+  function revealRoute(frac) {
+    if (!routeLine) return;
+    // Rehacer el degradé cuesta (textura nueva): se hace como mucho cada 120 ms, o de inmediato
+    // al retroceder o llegar al final. El tramo que falta lo cubre la punta, que es liviana.
+    const now = performance.now();
+    const rl = routeLine;
+    if (frac < rl.shown || (frac >= 1 && rl.shown < 1) || (now - rl.at > 120 && frac - rl.shown > 0.0003) || rl.shown < 0) {
+      rl.shown = frac;
+      rl.at = now;
+      const grad = routeGradient({ turn: rl.turn, upTo: frac });
+      map.setPaintProperty('route-line', 'line-gradient', grad);
+      map.setPaintProperty('route-glow', 'line-gradient', grad);
+      map.setPaintProperty('route-halo', 'line-gradient', routeGradient({ solid: 'rgba(3,16,24,0.45)', upTo: frac }));
+    }
+    const tip = sliceLine(rl.line, rl.shown, frac);
+    map.getSource('route-tip')?.setData(tip.length >= 2 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: tip } } : EMPTY);
+    const color = colorAt(frac, rl.turn);
+    if (color !== rl.tipColor) {
+      rl.tipColor = color;
+      map.setPaintProperty('tip-line', 'line-color', color);
+      map.setPaintProperty('tip-glow', 'line-color', color);
+    }
   }
 
   function applyHere(point) {
@@ -244,18 +310,19 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         }
         map.setTerrain(on ? { source: 'dem', exaggeration: 1.3 } : null);
         if (map.setSky) {
+          // cielo de día con bruma clara en el horizonte, igual que en los videos (antes era casi negro)
           map.setSky(on ? {
-            'sky-color': '#0b0f13',
-            'horizon-color': '#1a2129',
-            'fog-color': '#07090b',
-            'sky-horizon-blend': 0.6,
-            'horizon-fog-blend': 0.7,
+            'sky-color': '#0c2340',
+            'horizon-color': '#a9c9e6',
+            'fog-color': '#cfdfec',
+            'sky-horizon-blend': 0.55,
+            'horizon-fog-blend': 0.6,
+            'fog-ground-blend': 0.55,
+            'atmosphere-blend': 0.85,
           } : {});
         }
       };
-      // 'load' ya pasó si el mapa cargó antes: se espera al primer 'idle' con el estilo listo
-      if (map.isStyleLoaded()) apply();
-      else map.once('idle', apply);
+      whenLayersReady(apply);
     },
     // Vista 3D: imagen satelital y relieve en lugar del mapa plano, y la línea más gruesa.
     // Al salir vuelve el mapa de siempre.
@@ -267,7 +334,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         }
         if (!map.getSource('sat')) {
           map.addSource('sat', { type: 'raster', tiles: SAT_TILES, tileSize: 256, maxzoom: 19, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' });
-          map.addLayer({ id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-contrast': 0.1, 'raster-saturation': 0.15, 'raster-brightness-max': 0.95 } }, 'track-casing');
+          map.addLayer({ id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-contrast': 0.08, 'raster-saturation': 0.12, 'raster-brightness-max': 0.97 } }, 'track-casing');
           map.addLayer({
             id: 'relief',
             type: 'hillshade',
@@ -276,22 +343,47 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
           }, 'track-casing');
         }
         const vis = (id, v) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v);
-        // las calles quedan siempre debajo: si el satélite tarda, no aparece negro
-        vis('osm', 'visible');
+        // En 3D no se mezcla el mapa de calles con el satélite: mientras una zona carga se ve un
+        // tono tierra neutro (nunca negro ni un parche de calles), que la bruma funde con el horizonte.
+        vis('osm', on ? 'none' : 'visible');
+        map.setPaintProperty('bg', 'background-color', on ? '#4a4c3e' : '#0b0f13');
         vis('sat', on ? 'visible' : 'none');
         vis('relief', on ? 'visible' : 'none');
-        map.setPaintProperty('track-line', 'line-width', on ? 8 : 5);
-        map.setPaintProperty('track-casing', 'line-width', on ? 13 : 9);
-        map.setPaintProperty('track-casing', 'line-opacity', on ? 0.8 : 0.55);
+        // en 3D se reemplaza la línea por tramos (con quiebres) por la línea continua de ida y vuelta
+        flyOn = on;
+        if (on) applyRoute();
+        for (const id of ['route-glow', 'route-halo', 'route-line', 'tip-glow', 'tip-halo', 'tip-line', 'rider-halo', 'rider-dot']) vis(id, on ? 'visible' : 'none');
+        if (!on) {
+          map.getSource('rider')?.setData(EMPTY);
+          map.getSource('route-tip')?.setData(EMPTY);
+          routeLine = null;
+        }
+        vis('track-line', on ? 'none' : 'visible');
+        vis('track-casing', on ? 'none' : 'visible');
       };
-      // 'load' ya pasó si el mapa cargó antes: se espera al primer 'idle' con el estilo listo
-      if (map.isStyleLoaded()) apply();
-      else map.once('idle', apply);
+      // Antes esperaba un 'idle' que nunca llegaba: la cámara 3D se mueve en cada cuadro,
+      // así que el satélite no se activaba nunca y se veía el mapa gris oscuro.
+      whenLayersReady(apply);
     },
     // Coloca la cámara sobre un punto de la ruta, con rumbo y vista inclinada. Suavizada entre cuadros.
     camera(c) {
       cam = smoothCamera(cam, c);
-      map.jumpTo({ center: [cam.lon, cam.lat], bearing: cam.bearing, pitch: 56, zoom: 16 });
+      map.getSource('rider')?.setData({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } });
+      if (routeLine && c.km != null) revealRoute(routeLine.line.fracAt(c.km * 1000));
+      map.jumpTo({ center: [cam.lon, cam.lat], bearing: cam.bearing, pitch: 58, zoom: 15.4 });
+    },
+    // Espera a que las teselas visibles estén cargadas (o hasta `ms`). Sirve para no arrancar el 3D a medias.
+    waitTiles(ms = 5000) {
+      return new Promise((resolve) => {
+        const t0 = performance.now();
+        const check = () => {
+          let done = false;
+          try { done = map.areTilesLoaded(); } catch { done = true; }
+          if (done || performance.now() - t0 > ms) resolve(done);
+          else setTimeout(check, 150);
+        };
+        setTimeout(check, 250);
+      });
     },
     followHere(point) {
       map.easeTo({ center: [point.lon, point.lat], duration: 600 });

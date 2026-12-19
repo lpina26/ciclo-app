@@ -4,7 +4,8 @@ import { Muxer, ArrayBufferTarget } from '../vendor/mp4-muxer.mjs';
 import { buildTimeline, FPS, INTRO_HOLD_S, INTRO_S, PHOTO_S, CALLOUT_S, SUMMARY_S } from './cinema.js';
 import { splitReport, clockText } from './training.js';
 import { cumulativeM } from './flyover.js';
-import { speedSegments, detectClimbs } from './analysis.js';
+import { detectClimbs } from './analysis.js';
+import { smoothRoute, turnPoint, routeGradient } from './routeline.js';
 import { speedColor } from './share.js';
 
 const SAT_TILES = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];
@@ -21,7 +22,6 @@ const INK2 = 'rgba(255,255,255,0.72)';
 const INK3 = 'rgba(255,255,255,0.55)';
 const DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const TEXT = 'Inter, system-ui, sans-serif';
-const SPEED_EXPR = ['interpolate', ['linear'], ['get', 'kmh'], 5, '#7fd3ff', 15, VOLT, 25, '#ffb547', 35, '#ff5a3c'];
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const easeOut = (x) => 1 - Math.pow(1 - clamp01(x), 3);
@@ -144,17 +144,6 @@ function settle(map, timeout = 9000) {
     map.on('idle', finish);
     map.triggerRepaint();
   });
-}
-
-function lowerBound(arr, x) {
-  let lo = 0;
-  let hi = arr.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (arr[mid] < x) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }
 
 function rr(ctx, x, y, w, h, r) {
@@ -470,18 +459,18 @@ function drawRider(ctx, env, s, alpha) {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = `rgba(212,255,60,${0.18 + 0.14 * pulse})`;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, (30 + 10 * pulse) * u, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, (20 + 7 * pulse) * u, 0, Math.PI * 2);
   ctx.fill();
   ctx.shadowColor = VOLT;
-  ctx.shadowBlur = 30 * u;
+  ctx.shadowBlur = 22 * u;
   ctx.fillStyle = VOLT;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, 17 * u, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, 11 * u, 0, Math.PI * 2);
   ctx.fill();
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#fff';
   ctx.beginPath();
-  ctx.arc(p.x, p.y, 8 * u, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, 4.5 * u, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -748,27 +737,25 @@ export async function renderRideVideo({ ride, metrics, weightKg, photos = [], fo
     if (signal?.aborted) throw abortError();
 
     const cum = cumulativeM(points);
-    const coords = points.map((p) => [p.lon, p.lat]);
-    const segs = speedSegments(points).map((sg, i) => ({
-      type: 'Feature',
-      properties: { i, kmh: sg.kmh },
-      geometry: { type: 'LineString', coordinates: [sg.a, sg.b] },
-    }));
-    map.addSource('ghost', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } } });
-    map.addSource('trail', { type: 'geojson', data: { type: 'FeatureCollection', features: segs } });
-    map.addSource('head', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    // Una sola línea suavizada y continua (sin quiebres entre tramos), fina, con color de ida y
+    // de vuelta. Se revela con el degradé a medida que avanza el ciclista.
+    const line = smoothRoute(points);
+    const turnInfo = turnPoint(points);
+    const turn = turnInfo ? line.fracAt(turnInfo.dist) : null;
+    const lineData = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line.coords } };
+    map.addSource('ghost', { type: 'geojson', data: lineData });
+    map.addSource('route', { type: 'geojson', data: lineData, lineMetrics: true });
     const round = { 'line-join': 'round', 'line-cap': 'round' };
-    map.addLayer({ id: 'ghost', type: 'line', source: 'ghost', layout: round, paint: { 'line-color': '#ffffff', 'line-opacity': 0.45, 'line-width': 3.4 * u } });
-    for (const src of ['trail', 'head']) {
-      map.addLayer({ id: `${src}-glow`, type: 'line', source: src, layout: round, paint: { 'line-color': SPEED_EXPR, 'line-width': 22 * u, 'line-blur': 12 * u, 'line-opacity': 0.55 } });
-    }
-    for (const src of ['trail', 'head']) {
-      map.addLayer({ id: `${src}-casing`, type: 'line', source: src, layout: round, paint: { 'line-color': '#04100a', 'line-width': 11 * u, 'line-opacity': 0.9 } });
-    }
-    for (const src of ['trail', 'head']) {
-      map.addLayer({ id: `${src}-line`, type: 'line', source: src, layout: round, paint: { 'line-color': SPEED_EXPR, 'line-width': 6.5 * u } });
-    }
-    const trailLayers = ['trail-glow', 'trail-casing', 'trail-line'];
+    map.addLayer({ id: 'ghost', type: 'line', source: 'ghost', layout: round, paint: { 'line-color': '#ffffff', 'line-opacity': 0.32, 'line-width': 2 * u } });
+    map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ turn, upTo: 0 }), 'line-width': 15 * u, 'line-blur': 9 * u, 'line-opacity': 0.42 } });
+    map.addLayer({ id: 'route-halo', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ solid: 'rgba(3,16,24,0.5)', upTo: 0 }), 'line-width': 7.5 * u, 'line-blur': 1 * u } });
+    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ turn, upTo: 0 }), 'line-width': 4.2 * u } });
+    const revealTo = (frac) => {
+      const g = routeGradient({ turn, upTo: frac });
+      map.setPaintProperty('route-line', 'line-gradient', g);
+      map.setPaintProperty('route-glow', 'line-gradient', g);
+      map.setPaintProperty('route-halo', 'line-gradient', routeGradient({ solid: 'rgba(3,16,24,0.5)', upTo: frac }));
+    };
 
     // cámara que muestra la ruta completa, con espacio para los textos
     const lons = points.map((p) => p.lon);
@@ -847,24 +834,19 @@ export async function renderRideVideo({ ride, metrics, weightKg, photos = [], fo
     });
     encoder.configure(config);
 
-    let lastSeg = -2;
+    let lastFrac = -1;
     for (let f = 0; f < tl.frames; f++) {
       if (signal?.aborted) throw abortError();
       if (encError) throw encError;
       const s = tl.at(f / FPS);
       map.jumpTo({ center: [s.cam.lon, s.cam.lat], zoom: s.cam.zoom, pitch: s.cam.pitch, bearing: s.cam.bearing });
 
-      // recorrido pintado hasta el ciclista: tramos completos + punta parcial
-      const i = Math.max(1, lowerBound(cum, s.d));
-      const segIdx = s.d >= tl.total ? segs.length : i - 1;
-      if (segIdx !== lastSeg) {
-        for (const id of trailLayers) map.setFilter(id, ['<', ['get', 'i'], segIdx]);
-        lastSeg = segIdx;
+      // recorrido pintado hasta el ciclista, continuo
+      const frac = s.d >= tl.total ? 1 : line.fracAt(s.d);
+      if (Math.abs(frac - lastFrac) > 1e-5) {
+        revealTo(frac);
+        lastFrac = frac;
       }
-      const headFeat = segIdx < segs.length
-        ? [{ type: 'Feature', properties: { kmh: segs[segIdx].properties.kmh }, geometry: { type: 'LineString', coordinates: [coords[segIdx], [s.rider.lon, s.rider.lat]] } }]
-        : [];
-      map.getSource('head').setData({ type: 'FeatureCollection', features: headFeat });
 
       await settle(map);
       drawFrame(ctx, env, s);
