@@ -40,3 +40,11 @@ Fuera de esta fase: ruteo por ciclovías, puntaje de seguridad, potencia estimad
 - Sin dependencias de servidor en la Fase 1. Todo corre en el navegador.
 - Los módulos de cálculo son funciones puras, para poder probarlas sin navegador.
 - Cada decisión de datos (formato, precisión, umbral) queda documentada aquí.
+
+## Parche local en vendor/maplibre-gl.js (5.6.0)
+
+En `SourceCache.update`, el bucle `for (const e in l) this._tiles[e].clearFadeHold();` falla
+con "Cannot read properties of undefined (reading 'clearFadeHold')" cuando una tesela raster
+retenida sobre el relieve 3D ya no está en `_tiles`. El error corta ese cuadro (parpadeos en el
+3D y en los videos). Se cambió a `this._tiles[e]&&this._tiles[e].clearFadeHold();`.
+Al actualizar MapLibre, comprobar si la versión nueva ya lo corrige y quitar este parche.

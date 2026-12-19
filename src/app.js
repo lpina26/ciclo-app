@@ -29,6 +29,7 @@ import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
 import { isMoving, shouldAutoPause, RESUME_KMH } from './motion.js';
 import { rideReport, mmss } from './report.js';
+import { turnPoint } from './routeline.js';
 import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
@@ -3320,6 +3321,7 @@ async function openFlyover() {
   };
   els.flyName.textContent = ride.name;
   els.flyPhoto.hidden = true;
+  $('#fly-legend').hidden = !turnPoint(ride.points);
   document.body.dataset.mode = 'flyover';
   els.fly.hidden = false;
   els.detail.hidden = true;

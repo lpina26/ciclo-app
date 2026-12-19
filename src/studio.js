@@ -743,10 +743,8 @@ export async function renderRideVideo({ ride, metrics, weightKg, photos = [], fo
     const turnInfo = turnPoint(points);
     const turn = turnInfo ? line.fracAt(turnInfo.dist) : null;
     const lineData = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line.coords } };
-    map.addSource('ghost', { type: 'geojson', data: lineData });
     map.addSource('route', { type: 'geojson', data: lineData, lineMetrics: true });
     const round = { 'line-join': 'round', 'line-cap': 'round' };
-    map.addLayer({ id: 'ghost', type: 'line', source: 'ghost', layout: round, paint: { 'line-color': '#ffffff', 'line-opacity': 0.32, 'line-width': 2 * u } });
     map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ turn, upTo: 0 }), 'line-width': 15 * u, 'line-blur': 9 * u, 'line-opacity': 0.42 } });
     map.addLayer({ id: 'route-halo', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ solid: 'rgba(3,16,24,0.5)', upTo: 0 }), 'line-width': 7.5 * u, 'line-blur': 1 * u } });
     map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: round, paint: { 'line-gradient': routeGradient({ turn, upTo: 0 }), 'line-width': 4.2 * u } });
