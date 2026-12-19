@@ -849,6 +849,17 @@
     .pg-chart .hit { fill: transparent; cursor: pointer; }
     .pg-chart .hit:hover + .bar, .pg-chart .bar.on { opacity: 0.85; }
     .pg-chart .bar.cur.on { opacity: 1; }
+    .pg-chart .bar.sel { opacity: 1; }
+    .pg-wk { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+    .pg-wk-h { font-size: 12px; font-weight: 650; color: var(--ink-2); margin-bottom: 6px; }
+    .pg-wk ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .pg-wk button { width: 100%; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "d n i" "d v i"; column-gap: 12px; align-items: center; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+    .pg-wk button:active { transform: scale(0.99); }
+    .pg-wk .d { grid-area: d; font-family: var(--font-display); font-size: 14px; font-weight: 700; text-transform: uppercase; color: var(--volt); min-width: 64px; }
+    .pg-wk b { grid-area: n; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pg-wk .v { grid-area: v; font-size: 12px; color: var(--ink-3); }
+    .pg-wk i { grid-area: i; font-style: normal; font-size: 20px; color: var(--ink-3); }
+    .pg-wk p { margin: 0; font-size: 12.5px; color: var(--ink-3); }
     .pg-chart .base { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; }
     .pg-chart .grid { stroke: rgba(255, 255, 255, 0.06); stroke-width: 1; stroke-dasharray: 2 4; }
     .pg-chart text { fill: var(--ink-3); font: 500 10px var(--font); }

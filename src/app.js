@@ -10,7 +10,7 @@ import { rideMetrics, suggestCompletion, buildExtra, suggestStart, buildExtraSta
 import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES, rpeFromScore, rpeLevel, RPE_TEXT, clampRpe } from './effort.js';
 import { AWARDS, awardById, earnedAwards, newAwards, nextAwards } from './awards.js';
 import { connectHrm, hasBluetooth } from './hrm.js';
-import { weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad, formSeries, formStatus } from './progress.js';
+import { weekStart, weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad, formSeries, formStatus } from './progress.js';
 import { monthKey, monthRange, monthName, suggestTargets, challengeProgress, paceFor } from './challenges.js';
 import { newBike, partsStatus, newAlerts } from './bike.js';
 import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } from './segments.js';
@@ -1447,6 +1447,7 @@ function renderProgress(rides) {
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kilómetros por semana en las últimas 12 semanas">${grid}${bars}<line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/></svg>
       <div class="pg-tip" id="pg-tip" hidden></div>
       ${table}
+      <div class="pg-wk" id="pg-wk" aria-live="polite"></div>
     </div>
     ${recHtml ? `<div class="sec-h">Récords personales</div><div class="pg-recs">${recHtml}</div>` : ''}`;
 
@@ -1471,14 +1472,43 @@ function renderProgress(rides) {
     tip.style.top = `${Math.max(yy, 46)}px`;
     tip.hidden = false;
   };
+  // Rides de la semana elegida, bajo el gráfico: cada uno abre su detalle.
+  const wkBox = root.querySelector('#pg-wk');
+  let picked = -1;
+  const pick = (i) => {
+    picked = i;
+    const w = weeks[i];
+    const list = rides
+      .filter((r) => weekStart(r.startedAt) === w.start)
+      .sort((a, b) => b.startedAt - a.startedAt);
+    root.querySelectorAll('.bar').forEach((b) => b.classList.toggle('sel', b.dataset.i === String(i)));
+    const day = (t) => new Date(t).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+    wkBox.innerHTML = `<div class="pg-wk-h">Semana del ${fmtDate(w.start)} · ${list.length ? `${list.length} ${list.length === 1 ? 'ride' : 'rides'}` : 'sin rides'}</div>` +
+      (list.length
+        ? `<ul>${list.map((r) => {
+          const m = r.metrics || {};
+          return `<li><button type="button" data-ride="${r.id}"><span class="d">${day(r.startedAt)}</span><b>${esc(r.name || 'Ride')}</b><span class="v">${fmtKm(m.distanceM || 0)} km · ${formatDuration(m.movingMs || 0)}</span><i aria-hidden="true">›</i></button></li>`;
+        }).join('')}</ul>`
+        : '<p>Toca otra semana para ver sus rides.</p>');
+  };
+  wkBox.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-ride]');
+    if (b) openRide(b.dataset.ride);
+  });
   const hide = () => {
     tip.hidden = true;
     root.querySelectorAll('.bar.on').forEach((b) => b.classList.remove('on'));
   };
   root.querySelectorAll('.hit').forEach((h) => {
     h.addEventListener('pointerenter', () => show(Number(h.dataset.i)));
-    h.addEventListener('click', () => show(Number(h.dataset.i)));
+    h.addEventListener('click', () => {
+      show(Number(h.dataset.i));
+      pick(Number(h.dataset.i));
+    });
   });
+  // al abrir: la semana más reciente con rides
+  const lastWithRides = weeks.map((w) => w.rides > 0).lastIndexOf(true);
+  pick(lastWithRides >= 0 ? lastWithRides : weeks.length - 1);
   svg.addEventListener('pointerleave', hide);
   root.querySelectorAll('.pg-rec').forEach((b) => b.addEventListener('click', () => openRide(b.dataset.ride)));
 }
