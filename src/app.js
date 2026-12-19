@@ -1422,7 +1422,7 @@ function renderProgress(rides) {
     const d0 = new Date(w.start);
     const tick = i === 0 || d0.getDate() <= 7
       ? `<text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${d0.toLocaleDateString('es-CL', { month: 'short' }).replace('.', '')}</text>` : '';
-    return `<rect class="hit" data-i="${i}" x="${x - gap / 2}" y="0" width="${bw + gap}" height="${H}"/><path class="bar${isCur ? ' cur' : ''}" data-i="${i}" d="${d}"/>${label}${tick}`;
+    return `<path class="bar${isCur ? ' cur' : ''}" data-i="${i}" d="${d}"/>${label}${tick}`;
   }).join('');
   const grid = `<line class="grid" x1="0" x2="${W}" y1="${y(nice)}" y2="${y(nice)}"/><text x="${W}" y="${y(nice) - 3}" text-anchor="end">${nice} km</text>`;
   const table = `<table class="sr-only"><caption>Kilómetros por semana</caption><tr><th>Semana del</th><th>km</th><th>rides</th></tr>${weeks.map((w) => `<tr><td>${fmtDate(w.start)}</td><td>${fmtNum(w.km)}</td><td>${w.rides}</td></tr>`).join('')}</table>`;
@@ -1446,7 +1446,7 @@ function renderProgress(rides) {
     ${deltaHtml}
     <div class="pg-chart">
       <div class="pg-chart-h"><span>Km por semana · últimas 12</span><span>${fmtNum(weeks.reduce((a, w) => a + w.km, 0))} km en total</span></div>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kilómetros por semana en las últimas 12 semanas">${grid}${bars}<line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/></svg>
+      <svg viewBox="0 0 ${W} ${H}" role="slider" tabindex="0" aria-label="Semana elegida en el gráfico de km por semana; usa las flechas para cambiarla" aria-valuemin="1" aria-valuemax="${weeks.length}"><rect class="selcol" id="pg-selcol" x="-100" y="0" width="${bw + gap}" height="${base}" rx="5"/>${grid}${bars}<line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/><circle class="seldot" id="pg-seldot" cx="-100" cy="${base + 4}" r="2"/></svg>
       <div class="pg-tip" id="pg-tip" hidden></div>
       ${table}
       <div class="pg-wk" id="pg-wk" aria-live="polite"></div>
@@ -1459,7 +1459,7 @@ function renderProgress(rides) {
   bindAwards(root);
 
   // Tooltip por barra, con hover o toque. El área sensible es la columna entera, no solo la barra.
-  const svg = root.querySelector('svg');
+  const svg = root.querySelector('.pg-chart svg');
   const tip = root.querySelector('#pg-tip');
   const chart = root.querySelector('.pg-chart');
   const show = (i) => {
@@ -1470,16 +1470,27 @@ function renderProgress(rides) {
     const x = r.left - c.left + ((i * (bw + gap) + bw / 2) / W) * r.width;
     const yy = r.top - c.top + (y(w.km) / H) * r.height - 6;
     tip.innerHTML = `<b>${fmtNum(w.km)} km</b> <span>· semana del ${fmtDate(w.start)}</span><br><span>${w.rides} ${w.rides === 1 ? 'ride' : 'rides'} · ${formatDuration(w.movingMs)} · +${Math.round(w.climbM)} m</span>`;
-    tip.style.left = `${Math.min(Math.max(x, 100), c.width - 100)}px`;
-    tip.style.top = `${Math.max(yy, 46)}px`;
     tip.hidden = false;
+    // el globo nunca se sale del recuadro, ni a la izquierda ni a la derecha
+    const half = tip.offsetWidth / 2 + 6;
+    tip.style.left = `${Math.min(Math.max(x, half), c.width - half)}px`;
+    tip.style.top = `${Math.max(yy, 46)}px`;
   };
   // Rides de la semana elegida, bajo el gráfico: cada uno abre su detalle.
   const wkBox = root.querySelector('#pg-wk');
   let picked = -1;
-  const pick = (i) => {
+  const selCol = root.querySelector('#pg-selcol');
+  const selDot = root.querySelector('#pg-seldot');
+  const pick = (i, { user = false } = {}) => {
+    if (user && i === picked) return;
     picked = i;
     const w = weeks[i];
+    chart.classList.add('has-sel');
+    selCol.setAttribute('x', i * (bw + gap) - gap / 2);
+    selDot.setAttribute('cx', i * (bw + gap) + bw / 2);
+    svg.setAttribute('aria-valuenow', i + 1);
+    svg.setAttribute('aria-valuetext', `Semana del ${fmtDate(w.start)}: ${fmtNum(w.km)} km, ${w.rides} ${w.rides === 1 ? 'ride' : 'rides'}`);
+    if (user) navigator.vibrate?.(8);
     const list = rides
       .filter((r) => weekStart(r.startedAt) === w.start)
       .sort((a, b) => b.startedAt - a.startedAt);
@@ -1501,17 +1512,34 @@ function renderProgress(rides) {
     tip.hidden = true;
     root.querySelectorAll('.bar.on').forEach((b) => b.classList.remove('on'));
   };
-  root.querySelectorAll('.hit').forEach((h) => {
-    h.addEventListener('pointerenter', () => show(Number(h.dataset.i)));
-    h.addEventListener('click', () => {
-      show(Number(h.dataset.i));
-      pick(Number(h.dataset.i));
-    });
+  // Toda la columna de cada semana responde: la barra, su número y el espacio vacío encima.
+  const weekAt = (clientX) => {
+    const r = svg.getBoundingClientRect();
+    const xv = ((clientX - r.left) / r.width) * W;
+    return Math.min(weeks.length - 1, Math.max(0, Math.floor((xv + gap / 2) / (bw + gap))));
+  };
+  let tipTimer = 0;
+  const choose = (i) => {
+    show(i);
+    pick(i, { user: true });
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(hide, 2600); // con el dedo no hay "salir": el globo se va solo
+  };
+  svg.addEventListener('click', (e) => choose(weekAt(e.clientX)));
+  svg.addEventListener('pointerdown', () => chart.classList.remove('kbd'));
+  // con mouse, pasar por encima muestra el globo; con el dedo manda el toque
+  svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') show(weekAt(e.clientX)); });
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+  svg.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, Home: -weeks.length, End: weeks.length }[e.key];
+    if (step == null) return;
+    e.preventDefault();
+    chart.classList.add('kbd');
+    choose(Math.min(weeks.length - 1, Math.max(0, picked + step)));
   });
   // al abrir: la semana más reciente con rides
   const lastWithRides = weeks.map((w) => w.rides > 0).lastIndexOf(true);
   pick(lastWithRides >= 0 ? lastWithRides : weeks.length - 1);
-  svg.addEventListener('pointerleave', hide);
   root.querySelectorAll('.pg-rec').forEach((b) => b.addEventListener('click', () => openRide(b.dataset.ride)));
 }
 
