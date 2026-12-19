@@ -47,6 +47,54 @@ export function weeklyTotals(rides, { now = Date.now(), weeks = 12 } = {}) {
   return out;
 }
 
+const fmt1 = (n) => (Math.round(n * 10) / 10).toLocaleString('es-CL', { maximumFractionDigits: 1 });
+
+/**
+ * "¿Cómo voy esta semana?": totales de la semana actual frente al promedio de las 4 anteriores
+ * (sin contar las semanas antes de que empezaras a usar la app) y una frase que dice qué hacer.
+ * tone: 'new' (sin historial), 'idle' (aún sin rides), 'low' (bajo el promedio), 'ok' (lo igualó), 'up' (muy sobre).
+ */
+export function weekInsight(rides, { now = Date.now() } = {}) {
+  const weeks = weeklyTotals(rides, { now, weeks: 5 });
+  const cur = weeks[4];
+  const prev = weeks.slice(0, 4);
+  const first = prev.findIndex((w) => w.rides > 0);
+  const base = first < 0 ? [] : prev.slice(first);
+  const avgKm = base.length ? base.reduce((a, w) => a + w.km, 0) / base.length : 0;
+  const lastKm = prev[3].km;
+  const dow = (new Date(now).getDay() + 6) % 7; // lunes = 0
+  const daysLeft = 6 - dow; // días que quedan después de hoy
+  const end = cur.start + 6 * 24 * 3600000;
+  const streak = streakWeeks(rides, { now });
+  const pct = avgKm > 0 ? cur.km / avgKm : null;
+  const remainingKm = avgKm > 0 ? Math.max(0, avgKm - cur.km) : 0;
+  let tone;
+  let message;
+  if (!avgKm) {
+    tone = 'new';
+    message = cur.rides
+      ? 'Tu primera semana con Rodada. Desde la próxima te muestro cómo vas frente a tu promedio.'
+      : 'Graba tu primer ride y aquí verás cómo avanza tu semana.';
+  } else if (!cur.rides) {
+    tone = 'idle';
+    message = `Aún no sales esta semana. Tu promedio es de ${fmt1(avgKm)} km${lastKm > 0 ? ` y la semana pasada hiciste ${fmt1(lastKm)} km` : ''}.`;
+    if (streak > 0) message += ` Sal antes del domingo y mantienes tu racha de ${streak} ${streak === 1 ? 'semana' : 'semanas'}.`;
+  } else if (pct >= 1.15) {
+    tone = 'up';
+    message = `Vas ${Math.round((pct - 1) * 100)} % sobre tu promedio: semana fuerte. Si vuelves a salir, que sea suave para recuperar.`;
+  } else if (pct >= 1) {
+    tone = 'ok';
+    message = 'Ya igualaste tu promedio semanal. Todo lo que sumes ahora es avance.';
+  } else {
+    tone = 'low';
+    const rem = fmt1(remainingKm);
+    message = daysLeft === 0
+      ? `Hoy cierra la semana: con ${rem} km igualas tu promedio.`
+      : `Te faltan ${rem} km para tu promedio y quedan ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}: ${remainingKm <= 25 ? 'una salida corta' : 'una buena salida'} y lo logras.`;
+  }
+  return { start: cur.start, end, km: cur.km, rides: cur.rides, movingMs: cur.movingMs, climbM: cur.climbM, avgKm, lastKm, pct, remainingKm, daysLeft, streak, tone, message };
+}
+
 /** Semanas seguidas con al menos un ride (la actual cuenta si ya tiene uno; si no, desde la anterior). */
 export function streakWeeks(rides, { now = Date.now() } = {}) {
   const weeks = new Set(rides.map((r) => weekStart(r.startedAt)));

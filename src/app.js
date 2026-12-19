@@ -11,7 +11,7 @@ import { rideMetrics, suggestCompletion, buildExtra, suggestStart, buildExtraSta
 import { rideEffort, hrSeries, hrMaxFor, zoneOf, ZONES, rpeFromScore, rpeLevel, RPE_TEXT, clampRpe } from './effort.js';
 import { AWARDS, awardById, earnedAwards, newAwards, nextAwards } from './awards.js';
 import { connectHrm, hasBluetooth } from './hrm.js';
-import { weekStart, weeklyTotals, streakWeeks, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad, formSeries, formStatus } from './progress.js';
+import { weekStart, weeklyTotals, streakWeeks, weekInsight, fastestWindow, personalRecords, newRecords, RECORDS, loadSeries, loadStatus, sessionLoad, formSeries, formStatus } from './progress.js';
 import { monthKey, monthRange, monthName, suggestTargets, challengeProgress, paceFor } from './challenges.js';
 import { newBike, partsStatus, newAlerts } from './bike.js';
 import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } from './segments.js';
@@ -1393,13 +1393,35 @@ function renderProgress(rides) {
   }
   root.hidden = false;
   const weeks = weeklyTotals(rides, { weeks: 12 });
-  const cur = weeks[weeks.length - 1];
-  const prev = weeks[weeks.length - 2];
   const streak = streakWeeks(rides);
-  const diff = cur.km - prev.km;
-  const deltaHtml = prev.km > 0 || cur.km > 0
-    ? `<p class="pg-delta">${diff >= 0 ? `<span class="up">▲ ${fmtNum(diff)} km</span>` : `<span class="down">▼ ${fmtNum(-diff)} km</span>`} frente a la semana pasada (${fmtNum(prev.km)} km)</p>`
-    : '';
+  // "¿Cómo voy esta semana?": 3 cifras claras, avance frente a tu promedio y qué te conviene hacer
+  const ins = weekInsight(rides);
+  const dShort = (t) => new Date(t).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric' }).replace(/\./g, '');
+  const range = `${dShort(ins.start)} – ${dShort(ins.end)} ${new Date(ins.end).toLocaleDateString('es-CL', { month: 'short' }).replace('.', '')}`;
+  const hhmm = (ms) => `${Math.floor(ms / 3600000)}:${String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0')}`;
+  let goalHtml = '';
+  if (ins.avgKm > 0) {
+    const scale = Math.max(ins.avgKm * 1.25, ins.km * 1.04);
+    const fill = (ins.km / scale) * 100;
+    const mark = (ins.avgKm / scale) * 100;
+    const pctTxt = `${Math.round(ins.pct * 100)} % de tu promedio`;
+    goalHtml = `
+      <div class="pg-goal${ins.pct >= 1 ? ' done' : ''}" role="img" aria-label="${pctTxt} semanal de ${fmtNum(ins.avgKm)} kilómetros">
+        <div class="pg-goal-bar"><i style="width:${fill.toFixed(1)}%"></i><b style="left:${mark.toFixed(1)}%"></b></div>
+        <div class="pg-goal-l"><span>${pctTxt}</span><span>promedio ${fmtNum(ins.avgKm)} km/semana</span></div>
+      </div>`;
+  }
+  const nowHtml = `
+    <div class="pg-now" data-tone="${ins.tone}">
+      <div class="pg-now-h"><b>Esta semana</b><span>${range}</span></div>
+      <div class="pg-now-stats">
+        <div><b>${fmtNum(ins.km)}</b><span>km recorridos</span></div>
+        <div><b>${ins.rides}</b><span>${ins.rides === 1 ? 'ride' : 'rides'}</span></div>
+        <div><b>${hhmm(ins.movingMs)}</b><span>horas en movimiento</span></div>
+      </div>
+      ${goalHtml}
+      <p class="pg-advice">${ins.message}</p>
+    </div>`;
 
   // Gráfico de barras: una serie y un color; la semana actual en color pleno, el resto atenuado.
   const W = 320, H = 118, top = 16, bottom = 18, gap = 2;
@@ -1438,21 +1460,16 @@ function renderProgress(rides) {
 
   root.innerHTML = `
     <div class="pg-head"><h2 id="progress-h">Tu progreso</h2>${streak ? `<span class="pg-streak">${FLAME}${streak} ${streak === 1 ? 'semana seguida' : 'semanas seguidas'}</span>` : ''}</div>
-    <div class="pg-week">
-      <div><b>${fmtNum(cur.km)}</b><span>km esta semana</span></div>
-      <div><b>${cur.rides}</b><span>${cur.rides === 1 ? 'ride' : 'rides'}</span></div>
-      <div><b>${Math.floor(cur.movingMs / 3600000)}:${String(Math.floor((cur.movingMs % 3600000) / 60000)).padStart(2, '0')}</b><span>horas pedaleando</span></div>
-      <div><b>${Math.round(cur.kcal).toLocaleString('es-CL')}</b><span>kcal</span></div>
-    </div>
-    ${deltaHtml}
+    ${nowHtml}
     <div class="pg-chart">
-      <div class="pg-chart-h"><span>Km por semana · últimas 12</span><span>${fmtNum(weeks.reduce((a, w) => a + w.km, 0))} km en total</span></div>
+      <div class="pg-chart-h"><b>Km por semana</b><span>últimas 12 · ${fmtNum(weeks.reduce((a, w) => a + w.km, 0))} km</span></div>
+      <p class="pg-hint">Toca una barra para ver los rides de esa semana.</p>
       <svg viewBox="0 0 ${W} ${H}" role="slider" tabindex="0" aria-label="Semana elegida en el gráfico de km por semana; usa las flechas para cambiarla" aria-valuemin="1" aria-valuemax="${weeks.length}"><rect class="selcol" id="pg-selcol" x="-100" y="0" width="${bw + gap}" height="${base}" rx="5"/>${grid}${bars}<line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/><circle class="seldot" id="pg-seldot" cx="-100" cy="${base + 4}" r="2"/></svg>
       <div class="pg-tip" id="pg-tip" hidden></div>
       ${table}
       <div class="pg-wk" id="pg-wk" aria-live="polite"></div>
     </div>
-    ${recHtml ? `<div class="sec-h">Récords personales</div><div class="pg-recs">${recHtml}</div>` : ''}`;
+    ${recHtml ? `<div class="sec-h">Récords personales</div><p class="pg-hint pg-rec-hint">Tus mejores marcas. Toca una para abrir ese ride.</p><div class="pg-recs">${recHtml}</div>` : ''}`;
 
   root.insertAdjacentHTML('afterbegin', todayHtml(rides));
   root.insertAdjacentHTML('beforeend', loadHtml(rides) + challengesHtml(rides) + awardsHtml(rides));
@@ -1482,6 +1499,23 @@ function renderProgress(rides) {
   let picked = -1;
   const selCol = root.querySelector('#pg-selcol');
   const selDot = root.querySelector('#pg-seldot');
+  const day = (t) => new Date(t).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+  const rideItems = (list) => `<ul>${list.map((r) => {
+    const m = r.metrics || {};
+    return `<li><button type="button" data-ride="${r.id}"><span class="d">${day(r.startedAt)}</span><b>${esc(r.name || 'Ride')}</b><span class="v">${fmtKm(m.distanceM || 0)} km · ${formatDuration(m.movingMs || 0)}${m.avgKmh ? ` · ${fmtNum(m.avgKmh)} km/h` : ''}</span><i aria-hidden="true">›</i></button></li>`;
+  }).join('')}</ul>`;
+  // Sin semana elegida: tus últimos rides, para que la sección nunca se vea vacía.
+  const showRecent = () => {
+    picked = -1;
+    chart.classList.remove('has-sel');
+    root.querySelectorAll('.bar.sel').forEach((b) => b.classList.remove('sel'));
+    selCol.setAttribute('x', -100);
+    selDot.setAttribute('cx', -100);
+    svg.removeAttribute('aria-valuenow');
+    svg.setAttribute('aria-valuetext', 'Ninguna semana elegida');
+    const recent = [...rides].sort((a, b) => b.startedAt - a.startedAt).slice(0, 5);
+    wkBox.innerHTML = `<div class="pg-wk-h"><span>Últimos rides</span></div>${rideItems(recent)}`;
+  };
   const pick = (i, { user = false } = {}) => {
     if (user && i === picked) return;
     picked = i;
@@ -1496,16 +1530,15 @@ function renderProgress(rides) {
       .filter((r) => weekStart(r.startedAt) === w.start)
       .sort((a, b) => b.startedAt - a.startedAt);
     root.querySelectorAll('.bar').forEach((b) => b.classList.toggle('sel', b.dataset.i === String(i)));
-    const day = (t) => new Date(t).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
-    wkBox.innerHTML = `<div class="pg-wk-h">Semana del ${fmtDate(w.start)} · ${list.length ? `${list.length} ${list.length === 1 ? 'ride' : 'rides'}` : 'sin rides'}</div>` +
-      (list.length
-        ? `<ul>${list.map((r) => {
-          const m = r.metrics || {};
-          return `<li><button type="button" data-ride="${r.id}"><span class="d">${day(r.startedAt)}</span><b>${esc(r.name || 'Ride')}</b><span class="v">${fmtKm(m.distanceM || 0)} km · ${formatDuration(m.movingMs || 0)}</span><i aria-hidden="true">›</i></button></li>`;
-        }).join('')}</ul>`
-        : '<p>Toca otra semana para ver sus rides.</p>');
+    const head = `<div class="pg-wk-h"><span>Semana del ${fmtDate(w.start)} · ${list.length ? `${list.length} ${list.length === 1 ? 'ride' : 'rides'} · ${fmtNum(w.km)} km` : 'sin rides'}</span><button type="button" class="pg-wk-x" data-recent>Ver últimos <span aria-hidden="true">×</span></button></div>`;
+    wkBox.innerHTML = head + (list.length ? rideItems(list) : '<p>Esta semana no saliste. Toca otra barra o vuelve a tus últimos rides.</p>');
   };
   wkBox.addEventListener('click', (e) => {
+    if (e.target.closest('[data-recent]')) {
+      hide();
+      showRecent();
+      return;
+    }
     const b = e.target.closest('button[data-ride]');
     if (b) openRide(b.dataset.ride);
   });
@@ -1538,9 +1571,8 @@ function renderProgress(rides) {
     chart.classList.add('kbd');
     choose(Math.min(weeks.length - 1, Math.max(0, picked + step)));
   });
-  // al abrir: la semana más reciente con rides
-  const lastWithRides = weeks.map((w) => w.rides > 0).lastIndexOf(true);
-  pick(lastWithRides >= 0 ? lastWithRides : weeks.length - 1);
+  // al abrir: tus últimos rides
+  showRecent();
   root.querySelectorAll('.pg-rec').forEach((b) => b.addEventListener('click', () => openRide(b.dataset.ride)));
 }
 

@@ -71,3 +71,36 @@ test('récords personales y récords nuevos de un ride', () => {
   // el primer ride no genera récords (no hay con qué comparar)
   assert.deepEqual(newRecords(hoy, [hoy], { best5k: b5 }), []);
 });
+
+test('weekInsight: compara la semana con el promedio de las anteriores y dice qué hacer', async () => {
+  const { weekInsight } = await import('../src/progress.js');
+  const sat = new Date(2026, 11, 19, 12).getTime(); // sábado 19 dic 2026
+  const ride = (y, mo, d, km) => ({ startedAt: new Date(y, mo, d, 9).getTime(), metrics: { distanceM: km * 1000, movingMs: km * 150000 } });
+  // sin historial
+  assert.equal(weekInsight([], { now: sat }).tone, 'new');
+  assert.equal(weekInsight([ride(2026, 11, 19, 30)], { now: sat }).tone, 'new');
+  // semanas anteriores de 50 km (empezó hace 2 semanas: las vacías de antes no bajan el promedio)
+  const hist = [ride(2026, 11, 2, 50), ride(2026, 11, 9, 30), ride(2026, 11, 10, 20)];
+  const low = weekInsight([...hist, ride(2026, 11, 17, 40)], { now: sat });
+  assert.equal(Math.round(low.avgKm), 50);
+  assert.equal(low.tone, 'low');
+  assert.equal(low.daysLeft, 1);
+  assert.equal(Math.round(low.remainingKm), 10);
+  assert.match(low.message, /10 km/);
+  assert.match(low.message, /1 día/);
+  const ok = weekInsight([...hist, ride(2026, 11, 17, 52)], { now: sat });
+  assert.equal(ok.tone, 'ok');
+  const up = weekInsight([...hist, ride(2026, 11, 17, 70)], { now: sat });
+  assert.equal(up.tone, 'up');
+  assert.match(up.message, /40 %/);
+  const idle = weekInsight(hist, { now: sat });
+  assert.equal(idle.tone, 'idle');
+  assert.match(idle.message, /racha de 2 semanas/);
+  // domingo: la semana cierra hoy
+  const sun = new Date(2026, 11, 20, 10).getTime();
+  assert.match(weekInsight([...hist, ride(2026, 11, 17, 40)], { now: sun }).message, /Hoy cierra la semana/);
+  // la semana va de lunes a domingo
+  const w = weekInsight(hist, { now: sat });
+  assert.equal(new Date(w.start).getDate(), 14);
+  assert.equal(new Date(w.end).getDate(), 20);
+});
