@@ -30,3 +30,11 @@ test('cada entrada de SHELL existe en el proyecto', () => {
   const gone = shell.filter((f) => f !== './' && !existsSync(join(root, f)));
   assert.deepEqual(gone, [], 'SHELL apunta a archivos que no existen');
 });
+
+test('la versión visible en la app coincide con la del service worker', async () => {
+  const { readFileSync } = await import('node:fs');
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const v = sw.match(/ciclo-shell-(v\d+)/)[1];
+  assert.match(html, new RegExp(`id="app-version">${v}<`));
+});
