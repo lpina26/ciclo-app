@@ -30,6 +30,7 @@ import { Recorder } from './recorder.js';
 import { isMoving, shouldAutoPause, RESUME_KMH } from './motion.js';
 import { rideReport, mmss } from './report.js';
 import { turnPoint } from './routeline.js';
+import { snapRide, displayPoints, displayRide, remapIndex, checkToken } from './snap.js';
 import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
@@ -870,6 +871,7 @@ function stopRide() {
     else celebrateAwards(ride);
     celebrateChallenges(ride);
     bikeAlerts(ride);
+    if (streetsAuto() && mapboxToken()) setTimeout(() => snapRideById(ride.id, { quiet: true }), 2500);
     setTimeout(maybeRemindBackup, 7000); // después de las celebraciones y el aviso de "Ride guardado"
   } else {
     // El borrador se conserva: el ride no se pierde aunque no quepa en el almacenamiento.
@@ -1621,6 +1623,176 @@ $('#backup-input').addEventListener('change', (e) => {
   e.target.value = '';
   if (f) restoreFromFile(f);
 });
+
+// ---------- Calles exactas (ajuste del recorrido a las calles con Mapbox) ----------
+// El dibujo del ride se pega a las calles reales. Solo cambia la línea del mapa, del 3D y de
+// los videos: km, tiempos, récords e informes siguen saliendo del GPS original, que se guarda.
+const TOKEN_KEY = 'ciclo:mapbox-token';
+const AUTO_KEY = 'ciclo:snap-auto';
+const mapboxToken = () => localStorage.getItem(TOKEN_KEY) || '';
+const streetsAuto = () => localStorage.getItem(AUTO_KEY) !== '0';
+const snapJobs = new Map(); // id del ride → avance 0..1
+
+async function snapRideById(id, { quiet = false } = {}) {
+  const token = mapboxToken();
+  const ride = getRide(id);
+  if (!token || !ride || snapJobs.has(id)) return { ok: false };
+  if (ride.points.length < 10) return { ok: false, error: 'Este ride es muy corto para ajustarlo' };
+  snapJobs.set(id, 0);
+  updateStreetChip();
+  try {
+    const snapped = await snapRide(ride.points, token, {
+      onProgress: (p) => {
+        snapJobs.set(id, p);
+        updateStreetChip();
+      },
+    });
+    const fresh = getRide(id);
+    if (!fresh) return { ok: false };
+    fresh.snapped = snapped;
+    saveRide(fresh);
+    if (openId === id) {
+      const dp = displayPoints(fresh);
+      mapView.setTrack(dp);
+      mapView.setEnds(dp);
+      renderPhotos(id);
+    }
+    if (!quiet || openId === id) toast('Recorrido ajustado a las calles', 2600);
+    return { ok: true };
+  } catch (e) {
+    if (!quiet) toast(e.message || 'No se pudo ajustar el recorrido', 4500);
+    return { ok: false, error: e.message };
+  } finally {
+    snapJobs.delete(id);
+    updateStreetChip();
+    renderStreetsInfo();
+  }
+}
+
+// El botón bajo el nombre del ride: ajustar, ver sobre calles o ver el GPS original.
+function updateStreetChip() {
+  const chip = $('#detail-street');
+  const ride = openId ? getRide(openId) : null;
+  if (!chip || !ride) return;
+  const job = snapJobs.get(ride.id);
+  const s = ride.snapped;
+  chip.hidden = !(s || mapboxToken()) || ride.points.length < 10;
+  chip.disabled = job != null;
+  chip.classList.toggle('on', !!(s && !s.off) && job == null);
+  chip.classList.toggle('busy', job != null);
+  const label = chip.querySelector('span');
+  if (job != null) label.textContent = `Ajustando a las calles… ${Math.round(job * 100)} %`;
+  else if (s && !s.off) label.textContent = 'Sobre calles exactas · ver GPS';
+  else if (s) label.textContent = 'GPS original · ver sobre calles';
+  else label.textContent = 'Ajustar a calles exactas';
+}
+
+$('#detail-street').addEventListener('click', () => {
+  const ride = getRide(openId);
+  if (!ride) return;
+  if (!ride.snapped) {
+    snapRideById(ride.id);
+    return;
+  }
+  ride.snapped.off = !ride.snapped.off;
+  saveRide(ride);
+  const dp = displayPoints(ride);
+  mapView.setTrack(dp);
+  mapView.setEnds(dp);
+  renderPhotos(ride.id);
+  updateStreetChip();
+});
+
+function renderStreetsInfo() {
+  const info = $('#streets-info');
+  if (!info) return;
+  const rides = listRides().filter((r) => r.points?.length >= 10);
+  const done = rides.filter((r) => r.snapped).length;
+  info.textContent = mapboxToken()
+    ? `Activo · ${done} de ${rides.length} rides sobre calles`
+    : 'Pega tu ruta a las calles reales, como las apps profesionales.';
+  $('#streets-card').classList.toggle('on', !!mapboxToken());
+  const pending = rides.length - done;
+  const all = $('#streets-all');
+  all.hidden = !mapboxToken() || pending === 0;
+  all.textContent = `Ajustar mis rides anteriores (${pending})`;
+  $('#streets-remove').hidden = !mapboxToken();
+}
+
+function openStreets() {
+  $('#streets-token').value = mapboxToken();
+  $('#streets-auto').checked = streetsAuto();
+  $('#streets-msg').textContent = '';
+  renderStreetsInfo();
+  $('#streets').hidden = false;
+}
+const closeStreets = () => { $('#streets').hidden = true; };
+
+$('#streets-setup').addEventListener('click', openStreets);
+$('#streets-close').addEventListener('click', closeStreets);
+$('#streets').addEventListener('click', (e) => { if (e.target.id === 'streets') closeStreets(); });
+$('#streets-auto').addEventListener('change', (e) => localStorage.setItem(AUTO_KEY, e.target.checked ? '1' : '0'));
+$('#streets-save').addEventListener('click', async () => {
+  const msg = $('#streets-msg');
+  const c = checkToken($('#streets-token').value);
+  if (!c.ok) {
+    msg.textContent = c.error;
+    msg.className = 'streets-msg bad';
+    return;
+  }
+  // se prueba la clave con una consulta mínima, sin datos tuyos: dos puntos fijos en el centro de Santiago
+  msg.textContent = 'Probando la clave…';
+  msg.className = 'streets-msg';
+  try {
+    const res = await fetch(`https://api.mapbox.com/matching/v5/mapbox/cycling/-70.6506,-33.4372;-70.6496,-33.4372?access_token=${encodeURIComponent(c.token)}`);
+    if (res.status === 401 || res.status === 403) throw new Error('Mapbox no aceptó la clave. Revisa que esté completa y que permita este sitio.');
+    if (!res.ok && res.status !== 422) throw new Error(`Mapbox respondió ${res.status}. Intenta de nuevo en un momento.`);
+  } catch (e) {
+    msg.textContent = e.message.startsWith('Mapbox') ? e.message : 'Sin conexión: conéctate y vuelve a intentarlo.';
+    msg.className = 'streets-msg bad';
+    return;
+  }
+  localStorage.setItem(TOKEN_KEY, c.token);
+  msg.textContent = '✓ Clave guardada. Tus próximos rides se ajustarán solos a las calles.';
+  msg.className = 'streets-msg ok';
+  renderStreetsInfo();
+  updateStreetChip();
+});
+$('#streets-remove').addEventListener('click', () => {
+  localStorage.removeItem(TOKEN_KEY);
+  $('#streets-token').value = '';
+  $('#streets-msg').textContent = 'Clave quitada. Los rides ya ajustados se mantienen.';
+  $('#streets-msg').className = 'streets-msg';
+  renderStreetsInfo();
+  updateStreetChip();
+});
+$('#streets-all').addEventListener('click', async () => {
+  const btn = $('#streets-all');
+  const msg = $('#streets-msg');
+  const todo = listRides().filter((r) => r.points?.length >= 10 && !r.snapped).map((r) => r.id);
+  btn.disabled = true;
+  let ok = 0;
+  let fail = 0;
+  for (let i = 0; i < todo.length; i++) {
+    msg.className = 'streets-msg';
+    msg.textContent = `Ajustando ride ${i + 1} de ${todo.length}…`;
+    const r = await snapRideById(todo[i], { quiet: true });
+    if (r.ok) ok++;
+    else {
+      fail++;
+      if (/clave|esperar/i.test(r.error || '')) {
+        msg.textContent = r.error;
+        msg.className = 'streets-msg bad';
+        btn.disabled = false;
+        return;
+      }
+    }
+  }
+  btn.disabled = false;
+  msg.className = 'streets-msg ok';
+  msg.textContent = `✓ ${ok} ${ok === 1 ? 'ride ajustado' : 'rides ajustados'}${fail ? ` · ${fail} no se pudieron ubicar en calles (quedan con su GPS)` : ''}`;
+});
+renderStreetsInfo();
 
 // ---------- Nivel de esfuerzo y frecuencia cardíaca ----------
 // Una sola tonalidad (rojo pulso), de tenue a intensa según la zona. Siempre con su etiqueta Z1–Z5.
@@ -3235,7 +3407,9 @@ async function renderPhotos(rideId) {
     if (video) photoUrls.push(video);
     const item = { id: r.id, url, video, cap: photoCaption(ride.points, r) };
     const at = items.push(item) - 1;
-    if (r.idx != null && ride.points[r.idx]) placed.push({ ...item, lat: ride.points[r.idx].lat, lon: ride.points[r.idx].lon, at });
+    const dp = displayPoints(ride);
+    const pi = remapIndex(ride, r.idx);
+    if (pi != null && dp[pi]) placed.push({ ...item, lat: dp[pi].lat, lon: dp[pi].lon, at });
     const fig = document.createElement('figure');
     fig.className = video ? 'ph is-video' : 'ph';
     fig.innerHTML = `<img alt="${video ? 'Video' : 'Foto'} del ride" src="${url}"><span>${video ? 'Video · ' : ''}${SOURCE_LABEL[r.source] ?? 'Sin ubicar'}</span><button type="button" aria-label="Quitar ${video ? 'video' : 'foto'}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
@@ -3331,16 +3505,20 @@ async function openFlyover() {
     toast('Este ride no tiene recorrido suficiente para verlo en 3D');
     return;
   }
-  const cum = cumulativeM(ride.points);
+  // se dibuja sobre las calles si el ride está ajustado (las fotos se reubican por su hora)
+  const pts = displayPoints(ride);
+  const cum = cumulativeM(pts);
   const total = cum[cum.length - 1] || 1;
   const photos = (await listPhotos(ride.id))
     .filter((r) => r.idx != null)
+    .map((r) => ({ ...r, idx: remapIndex(ride, r.idx) }))
+    .filter((r) => cum[r.idx] != null)
     .map((r) => ({ ...r, p: cum[r.idx] / total, url: URL.createObjectURL(r.blob) }));
   fly = {
     ride,
-    points: ride.points,
+    points: pts,
     cum,
-    speeds: pointSpeeds(ride.points),
+    speeds: pointSpeeds(pts),
     duration: durationForKm(total / 1000) * 1000,
     p: 0,
     playing: false,
@@ -3351,7 +3529,7 @@ async function openFlyover() {
   };
   els.flyName.textContent = ride.name;
   els.flyPhoto.hidden = true;
-  $('#fly-legend').hidden = !turnPoint(ride.points);
+  $('#fly-legend').hidden = !turnPoint(pts);
   document.body.dataset.mode = 'flyover';
   els.fly.hidden = false;
   els.detail.hidden = true;
@@ -3534,9 +3712,9 @@ async function startVideo() {
   }
   let last = 0;
   try {
-    const photos = await listPhotos(studio.ride.id);
+    const photos = (await listPhotos(studio.ride.id)).map((p) => ({ ...p, idx: remapIndex(studio.ride, p.idx) }));
     const result = await renderRideVideo({
-      ride: studio.ride,
+      ride: displayRide(studio.ride),
       metrics: rideMetrics(studio.ride, { weightKg }),
       weightKg,
       photos,
@@ -3674,10 +3852,12 @@ function openRide(id) {
   els.detail.hidden = false;
   renderPhotos(ride.id);
   renderVideos(ride.id);
-  mapView.setTrack(ride.points);
-  mapView.setEnds(ride.points);
+  const dp = displayPoints(ride);
+  mapView.setTrack(dp);
+  mapView.setEnds(dp);
   const extras = showExtras(ride);
-  mapView.fitTrack([...ride.points, ...extras.map((x) => x.dot)]);
+  mapView.fitTrack([...dp, ...extras.map((x) => x.dot)]);
+  updateStreetChip();
 }
 
 function closeDetail() {
@@ -3996,6 +4176,7 @@ for (const r of listRides()) {
   } catch { /* si falla, queda con sus km de antes */ }
 }
 renderRides();
+renderStreetsInfo();
 if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
 else showRecover();
 renderWeather();
