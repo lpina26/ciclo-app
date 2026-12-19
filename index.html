@@ -827,6 +827,12 @@
     .backup-info b { font-size: 13px; color: var(--ink-2); }
     .backup-actions { display: flex; gap: 8px; }
     .backup-actions .btn { height: 38px; padding: 0 12px; font-size: 13px; cursor: pointer; }
+    .trash { margin: 10px 0 0; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-3); }
+    .trash > div { display: grid; gap: 2px; }
+    .trash b { font-size: 13px; color: var(--ink-2); }
+    .trash ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+    .trash li { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ink-2); }
+    .trash li .btn { height: 34px; padding: 0 12px; font-size: 13px; cursor: pointer; flex: none; }
     .rec-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
     .rec-badges span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #1d1200; background: linear-gradient(135deg, #ffe3a6, var(--amber)); }
     .rec-badges .ico { width: 13px; height: 13px; }
@@ -1169,6 +1175,10 @@
             </label>
             <input type="file" id="backup-input" accept=".json,application/json" hidden>
           </div>
+        </div>
+        <div class="trash" id="trash" hidden>
+          <div><b>Descartados</b><span>Rides descartados o eliminados. Se borran solos a los 30 días.</span></div>
+          <ul id="trash-list"></ul>
         </div>
         <div id="workshop" class="workshop"></div>
       </div>

@@ -28,6 +28,7 @@ import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
 import { isMoving, RESUME_KMH } from './motion.js';
+import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
@@ -773,8 +774,24 @@ function closeFinish() {
   $('#finish').hidden = true;
 }
 
-function discardRide() {
-  if (startedAt) deleteRidePhotos(liveRideKey(startedAt)).catch(() => {});
+// Descartar no borra: lo grabado pasa a Descartados (30 días). Si no se puede guardar ahí, no se descarta nada.
+async function discardRide() {
+  const s0 = startedAt;
+  const pts = recorder.points.slice();
+  const keep = pts.length >= 2;
+  if (keep) {
+    const ride = draftToRide({ startedAt: s0, activeMs: currentActiveMs(), points: pts, goal });
+    try {
+      await trashRide(ride);
+    } catch {
+      toast('No pude mover el ride a Descartados, así que no lo descarté. Guárdalo con Finalizar.', 6000);
+      return;
+    }
+    movePhotos(liveRideKey(s0), ride.id).catch(() => {});
+    renderTrash();
+  } else if (s0) {
+    deleteRidePhotos(liveRideKey(s0)).catch(() => {});
+  }
   mapView.setPhotos([]);
   stopFallDetection();
   liveSegs = null;
@@ -789,7 +806,7 @@ function discardRide() {
   keepAwake(false);
   renderLive([]);
   updateClock();
-  toast('Entrenamiento descartado');
+  toast(keep ? 'Entrenamiento movido a Descartados: puedes recuperarlo en Respaldo durante 30 días.' : 'Entrenamiento descartado', keep ? 5000 : 2800);
 }
 
 function defaultName(date) {
@@ -906,10 +923,10 @@ function recoverDraft({ auto = false } = {}) {
 }
 
 // Convierte el borrador en un ride guardado (interrumpido). Devuelve el ride o null.
-function archiveDraft(d) {
-  if (!d || d.points.length < 2) return null;
+// El borrador (o lo grabado hasta ahora) como ride, sin guardarlo todavía.
+function draftToRide(d) {
   const last = d.points[d.points.length - 1];
-  const ride = {
+  return {
     id: newRideId(),
     name: defaultName(new Date(d.startedAt)),
     startedAt: d.startedAt,
@@ -921,6 +938,11 @@ function archiveDraft(d) {
     goal: d.goal || { type: 'none' },
     interrupted: true,
   };
+}
+
+function archiveDraft(d) {
+  if (!d || d.points.length < 2) return null;
+  const ride = draftToRide(d);
   if (!saveRide(ride)) return null;
   movePhotos(liveRideKey(d.startedAt), ride.id).catch(() => {});
   return ride;
@@ -1264,11 +1286,26 @@ navigator.getBattery?.().then((b) => {
   window.__batteryCheck = check;
 }).catch(() => {});
 
-function discardDraft() {
+// Antes se borraba con un solo toque. Ahora pide confirmación y el ride pasa a Descartados (30 días).
+async function discardDraft() {
+  const d = pendingDraft;
+  const keep = d?.points?.length >= 2;
+  if (keep) {
+    if (!confirm('¿Descartar este ride sin terminar? Quedará 30 días en Descartados (en Respaldo) por si te equivocas.')) return;
+    const ride = draftToRide(d);
+    try {
+      await trashRide(ride);
+    } catch {
+      toast('No pude mover el ride a Descartados, así que no lo descarté.', 5000);
+      return;
+    }
+    movePhotos(liveRideKey(d.startedAt), ride.id).catch(() => {});
+  }
   pendingDraft = null;
   clearDraft();
   hideRecover();
-  toast('Borrador descartado');
+  renderTrash();
+  toast(keep ? 'Ride movido a Descartados: puedes recuperarlo en Respaldo durante 30 días.' : 'Borrador descartado', keep ? 5000 : 2800);
 }
 
 // --- historial ---------------------------------------------------------------
@@ -1470,6 +1507,41 @@ function maybeRemindBackup() {
   if (!due) return;
   storeNumber(REMINDED_KEY, Date.now());
   toast('Descarga un respaldo de tus rides: Historial → Respaldo → Descargar', 6000);
+}
+
+// Descartados: lista con Recuperar. Se guarda primero en el historial y solo después se quita de Descartados.
+async function renderTrash() {
+  let rows = [];
+  try { rows = await listTrash(); } catch { /* sin IndexedDB: no hay Descartados */ }
+  const box = $('#trash');
+  const ul = $('#trash-list');
+  box.hidden = !rows.length;
+  ul.textContent = '';
+  for (const r of rows) {
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = `${r.name || 'Ride'} · ${fmtKm(r.metrics?.distanceM || 0)} km`;
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.type = 'button';
+    btn.textContent = 'Recuperar';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const ride = await getTrashed(r.id).catch(() => null);
+      if (!ride || !saveRide(ride)) {
+        btn.disabled = false;
+        toast('No se pudo recuperar el ride', 4000);
+        return;
+      }
+      await removeTrashed(r.id).catch(() => {});
+      renderRides();
+      renderTrash();
+      openRide(ride.id);
+      toast('Ride recuperado');
+    });
+    li.append(label, btn);
+    ul.append(li);
+  }
 }
 
 async function downloadBackup() {
@@ -3575,15 +3647,24 @@ $('#share-sheet').addEventListener('click', async (e) => {
   }
 });
 
-function removeOpen() {
+// Eliminar tampoco borra de verdad: el ride (y sus fotos) quedan 30 días en Descartados.
+async function removeOpen() {
   if (!openId) return;
-  if (!confirm('¿Eliminar este ride? No se puede deshacer.')) return;
-  deleteRidePhotos(openId).catch(() => {});
-  deleteRideVideos(openId).catch(() => {});
-  deleteRide(openId);
+  if (!confirm('¿Eliminar este ride? Quedará 30 días en Descartados (en Respaldo) por si te equivocas.')) return;
+  const id = openId;
+  const ride = getRide(id);
+  try {
+    if (ride) await trashRide(ride);
+  } catch {
+    toast('No pude mover el ride a Descartados, así que no lo eliminé.', 5000);
+    return;
+  }
+  deleteRideVideos(id).catch(() => {}); // los videos se pueden volver a crear; las fotos se conservan
+  deleteRide(id);
   closeDetail();
   renderRides();
-  toast('Ride eliminado');
+  renderTrash();
+  toast('Ride movido a Descartados: puedes recuperarlo en Respaldo durante 30 días.', 5000);
 }
 
 // Lee GPX, TCX o FIT según el contenido (no según la extensión, que a veces viene mal).
@@ -3652,7 +3733,7 @@ $('#finish-discard').addEventListener('click', (e) => {
   const b = e.currentTarget;
   if (!b.dataset.armed) {
     b.dataset.armed = '1';
-    b.textContent = 'Toca otra vez para descartar (no se puede deshacer)';
+    b.textContent = 'Toca otra vez para descartar (queda 30 días en Descartados)';
     return;
   }
   closeFinish();
@@ -3733,6 +3814,11 @@ await initStore();
 // pide al navegador no borrar los datos de Rodada aunque falte espacio; si lo acepta, se muestra en Respaldo
 navigator.storage?.persist?.().then((ok) => { storageProtected = ok === true; renderBackupInfo(listRides()); }).catch(() => {});
 setTimeout(maybeRemindBackup, 3000);
+// Descartados: se borra lo que cumplió 30 días (con sus fotos) y se muestra el resto
+purgeTrash()
+  .then((ids) => ids.forEach((id) => deleteRidePhotos(id).catch(() => {})))
+  .catch(() => {})
+  .finally(renderTrash);
 // primera vez con premios: los de rides que ya existían no se celebran como nuevos
 if (!localStorage.getItem('ciclo:awards-init')) {
   markAwardsSeen();
