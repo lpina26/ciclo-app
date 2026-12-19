@@ -638,6 +638,33 @@
     .studio-actions .btn.primary { grid-column: 1 / -1; }
     .studio-err { color: #ff9a86; font-size: 14px; }
     .detail-actions .btn { padding: 0 12px; font-size: 14px; }
+    .detail-actions .report-btn { border-color: rgba(212, 255, 60, 0.45); color: var(--volt); }
+    .report-card { width: min(560px, 100%); }
+    .report-head { margin: 0 0 14px; font-size: 15px; line-height: 1.45; color: var(--ink); }
+    .report-route { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .report-route div { padding: 12px 10px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); text-align: center; }
+    .report-route b { display: block; font-family: var(--font-display); font-size: 24px; font-weight: 800; line-height: 1; }
+    .report-route small { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-3); letter-spacing: 0.04em; text-transform: uppercase; }
+    .report-route .bars { grid-column: 1 / -1; display: flex; align-items: flex-end; gap: 6px; height: 74px; padding: 10px 12px 8px; text-align: left; }
+    .report-route .bars span { position: relative; flex: 1; border-radius: 5px 5px 2px 2px; min-height: 4px; }
+    .report-route .bars span i { position: absolute; left: 0; right: 0; bottom: -16px; font-style: normal; font-size: 10px; color: var(--ink-3); text-align: center; }
+    .report-route .bars-cap { grid-column: 1 / -1; margin: 10px 0 0; font-size: 12px; color: var(--ink-3); text-align: left; }
+    .report-ideas { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .report-ideas li { display: grid; grid-template-columns: 38px 1fr; gap: 12px; padding: 14px; border-radius: 18px; background: var(--surface-2); border: 1px solid var(--line); animation: rise 0.5s var(--ease) both; }
+    .report-ideas li:nth-child(2) { animation-delay: 0.06s; } .report-ideas li:nth-child(3) { animation-delay: 0.12s; } .report-ideas li:nth-child(4) { animation-delay: 0.18s; } .report-ideas li:nth-child(n+5) { animation-delay: 0.24s; }
+    .report-ideas .ri { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.06); }
+    .report-ideas .ri svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .report-ideas b { display: block; font-size: 15px; line-height: 1.3; }
+    .report-ideas p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+    .report-ideas .go { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--volt); font: 600 13px var(--font); cursor: pointer; }
+    .report-ideas li.k-route { border-color: rgba(212, 255, 60, 0.4); background: rgba(212, 255, 60, 0.06); }
+    .report-ideas li.k-route .ri, .report-ideas li.k-next .ri { color: var(--volt); }
+    .report-ideas li.k-win .ri { color: #3ddcff; }
+    .report-ideas li.k-accel .ri { color: var(--amber); }
+    .report-ideas li.k-climb .ri { color: #c38bff; }
+    .report-ideas li.k-pace .ri, .report-ideas li.k-stops .ri { color: var(--ink-2); }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .report-ideas li { animation: none; } }
     .detail-actions .btn[hidden] { display: none; }
     .merge-box { margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-2); }
     .merge-box[hidden] { display: none; }
@@ -650,6 +677,10 @@
     .merge-opt span { font-weight: 500; font-size: 12px; color: var(--volt); }
 
     /* recorrido 3D a pantalla completa */
+    /* "Ver en el mapa" desde el informe: el mapa libre, con el punto señalado y un botón para volver */
+    body[data-mode="focus"] .sheet, body[data-mode="focus"] .detail, body[data-mode="focus"] .locate { display: none; }
+    .focus-back { position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%); z-index: 8; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 20px; border-radius: 24px; border: 1px solid var(--line-2); background: rgba(13, 17, 20, 0.92); color: var(--ink); font: 600 15px var(--font); box-shadow: var(--shadow); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; }
+    .focus-back[hidden] { display: none; }
     body[data-mode="flyover"] .sheet, body[data-mode="flyover"] .detail, body[data-mode="flyover"] .topbar,
     body[data-mode="flyover"] .locate, body[data-mode="flyover"] .veil.top { display: none; }
     .fly {
@@ -992,6 +1023,10 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg>
         Crear video
       </button>
+      <button class="btn report-btn" id="detail-report" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9m6 10V5m6 14v-7m4 7H3"/></svg>
+        Informe del ride
+      </button>
       <button class="btn" id="detail-fly" type="button">
         <svg class="ico fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>
         Recorrido 3D
@@ -1326,6 +1361,23 @@
       <div class="award-glow" aria-hidden="true"></div>
       <div id="award-body"></div>
       <div class="award-actions" id="award-actions"></div>
+    </div>
+  </section>
+
+  <button class="focus-back" id="focus-back" type="button" hidden>← Volver al informe</button>
+
+  <section class="studio report" id="report" hidden aria-label="Informe del ride">
+    <div class="studio-card report-card">
+      <div class="studio-head">
+        <div><span class="eyebrow">Informe del ride</span><h2 id="report-title">Informe</h2></div>
+        <button class="icon-btn" id="report-close" type="button" aria-label="Cerrar">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p class="report-head" id="report-head"></p>
+      <div class="report-route" id="report-route" hidden></div>
+      <ol class="report-ideas" id="report-ideas"></ol>
+      <p class="studio-note">Ideas calculadas con tu GPS, tu altitud y tus rides anteriores. Cuando repites una ruta, el informe la compara con tu mejor pasada.</p>
     </div>
   </section>
 

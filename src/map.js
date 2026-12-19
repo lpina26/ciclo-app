@@ -71,6 +71,10 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
     const riderLayout = { visibility: 'none' };
     map.addLayer({ id: 'rider-halo', type: 'circle', source: 'rider', layout: riderLayout, paint: { 'circle-radius': 16, 'circle-color': '#d4ff3c', 'circle-opacity': 0.16, 'circle-blur': 0.6, 'circle-pitch-alignment': 'map' } });
     map.addLayer({ id: 'rider-dot', type: 'circle', source: 'rider', layout: riderLayout, paint: { 'circle-radius': 6, 'circle-color': '#d4ff3c', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map' } });
+    // lugar que señala el informe del ride ("Ver en el mapa")
+    map.addSource('pin', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'pin-halo', type: 'circle', source: 'pin', paint: { 'circle-radius': 22, 'circle-color': '#ffb547', 'circle-opacity': 0.22, 'circle-blur': 0.4 } });
+    map.addLayer({ id: 'pin-dot', type: 'circle', source: 'pin', paint: { 'circle-radius': 7, 'circle-color': '#ffb547', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5 } });
     map.addSource('ends', { type: 'geojson', data: EMPTY });
     map.addLayer({
       id: 'ends',
@@ -169,6 +173,7 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
       })),
     });
     routePoints = points;
+    map.getSource('pin')?.setData(EMPTY);
     if (flyOn) applyRoute();
   }
 
@@ -384,6 +389,12 @@ export function createMap(container, { maplibregl, center = [-70.6483, -33.4489]
         };
         setTimeout(check, 250);
       });
+    },
+    // Señala un punto de la ruta y acerca el mapa a él.
+    focus(point) {
+      if (!ready || !point) return;
+      map.getSource('pin')?.setData({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [point.lon, point.lat] } });
+      map.flyTo({ center: [point.lon, point.lat], zoom: 16, duration: 1100, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     },
     followHere(point) {
       map.easeTo({ center: [point.lon, point.lat], duration: 600 });

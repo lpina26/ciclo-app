@@ -28,6 +28,7 @@ import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
 import { isMoving, shouldAutoPause, RESUME_KMH } from './motion.js';
+import { rideReport, mmss } from './report.js';
 import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
@@ -3335,6 +3336,78 @@ function openStudio() {
   updateStudioEstimate();
 }
 
+// --- informe del ride ----------------------------------------------------------
+const REPORT_ICONS = {
+  route: '<path d="M4 17c3-1 4-6 8-6s5 5 8 4M4 17h0M20 15h0"/><circle cx="4" cy="17" r="2"/><circle cx="20" cy="15" r="2"/>',
+  win: '<path d="M8 4h8v4a4 4 0 01-8 0zM12 12v4m-4 4h8M8 6H5a2 2 0 002 3M16 6h3a2 2 0 01-2 3"/>',
+  accel: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  climb: '<path d="M3 19l6-9 4 5 3-4 5 8z"/>',
+  pace: '<circle cx="12" cy="13" r="7"/><path d="M12 13V9m-3-6h6"/>',
+  stops: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  next: '<path d="M5 12h12m-5-5l5 5-5 5"/>',
+};
+let reportFor = null;
+
+function openReport() {
+  const ride = getRide(openId);
+  if (!ride || ride.points.length < 10) {
+    toast('Este ride es muy corto para un informe');
+    return;
+  }
+  const rep = rideReport(ride, listRides());
+  const cum = cumulativeM(ride.points);
+  const pointAt = (m) => ride.points[Math.min(ride.points.length - 1, Math.max(0, cum.findIndex((d) => d >= m)))];
+  reportFor = { ride, pointAt };
+  $('#report-title').textContent = ride.name;
+  $('#report-head').textContent = rep.headline;
+  const routeBox = $('#report-route');
+  if (rep.route) {
+    const r = rep.route;
+    const max = Math.max(1, ...r.sections.map((x) => Math.abs(x.deltaS)));
+    const bars = r.sections.map((x) => {
+      const h = Math.max(6, Math.round((Math.abs(x.deltaS) / max) * 100));
+      const color = Math.abs(x.deltaS) < 5 ? 'rgba(255,255,255,0.18)' : x.deltaS > 0 ? 'var(--amber)' : '#3ddcff';
+      return `<span style="height:${h}%;background:${color}" title="km ${fmtNum(x.fromKm, 1)}–${fmtNum(x.toKm, 1)}: ${x.deltaS > 0 ? '+' : '−'}${mmss(Math.abs(x.deltaS))}"><i>${fmtNum(x.fromKm, 0)}</i></span>`;
+    }).join('');
+    routeBox.innerHTML = `
+      <div><b>${r.times}.ª</b><small>vez en esta ruta</small></div>
+      <div><b>${mmss(r.mineS)}</b><small>hoy</small></div>
+      <div><b>${mmss(r.bestS)}</b><small>${r.isBest ? 'marca anterior' : 'tu mejor'}</small></div>
+      <div class="bars" aria-label="Tiempo por tramo frente a la mejor pasada">${bars}</div>
+      <p class="bars-cap">Por tramo frente a ${r.isBest ? 'tu marca anterior' : 'tu mejor pasada'}: <span style="color:var(--amber)">■</span> perdiste tiempo · <span style="color:#3ddcff">■</span> ganaste tiempo · <span style="color:rgba(255,255,255,0.35)">■</span> igual.</p>`;
+    routeBox.hidden = false;
+  } else {
+    routeBox.hidden = true;
+    routeBox.innerHTML = '';
+  }
+  $('#report-ideas').innerHTML = rep.ideas.map((i, n) => `
+    <li class="k-${i.kind}">
+      <span class="ri"><svg viewBox="0 0 24 24" aria-hidden="true">${REPORT_ICONS[i.kind] ?? REPORT_ICONS.next}</svg></span>
+      <div><b>${esc(i.title)}</b><p>${esc(i.text)}</p>${i.at != null ? `<button class="go" type="button" data-at="${Math.round(i.at)}">Ver en el mapa →</button>` : ''}</div>
+    </li>`).join('');
+  $('#report').hidden = false;
+}
+
+function closeReport() {
+  $('#report').hidden = true;
+  reportFor = null;
+}
+
+$('#report-ideas').addEventListener('click', (e) => {
+  const b = e.target.closest('.go');
+  if (!b || !reportFor) return;
+  const p = reportFor.pointAt(Number(b.dataset.at));
+  $('#report').hidden = true;
+  document.body.dataset.mode = 'focus';
+  $('#focus-back').hidden = false;
+  mapView.focus(p);
+});
+$('#focus-back').addEventListener('click', () => {
+  $('#focus-back').hidden = true;
+  document.body.dataset.mode = '';
+  if (reportFor) $('#report').hidden = false;
+});
+
 function closeStudio() {
   if (!studio) return;
   studio.abort?.abort();
@@ -3754,6 +3827,9 @@ els.detailClose.addEventListener('click', closeDetail);
 els.detailShare.addEventListener('click', shareOpen);
 els.detailFly.addEventListener('click', openFlyover);
 $('#detail-video').addEventListener('click', openStudio);
+$('#detail-report').addEventListener('click', openReport);
+$('#report-close').addEventListener('click', closeReport);
+$('#report').addEventListener('click', (e) => { if (e.target.id === 'report') closeReport(); });
 $('#studio-close').addEventListener('click', closeStudio);
 $('#studio-go').addEventListener('click', startVideo);
 $('#studio-cancel').addEventListener('click', () => studio?.abort?.abort());

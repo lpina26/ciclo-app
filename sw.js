@@ -44,6 +44,7 @@ const SHELL = [
   './src/motion.js',
   './src/trash.js',
   './src/routeline.js',
+  './src/report.js',
   './fonts/barlow-condensed-latin-500-normal.woff2',
   './fonts/barlow-condensed-latin-600-normal.woff2',
   './fonts/barlow-condensed-latin-700-normal.woff2',
