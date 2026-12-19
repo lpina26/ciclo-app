@@ -1034,6 +1034,74 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
     }
+    /* ---------- Botones con relieve (3D sutil) ----------
+       Luz arriba, sombra interior abajo y una sombra que los separa del fondo; al tocarlos se hunden
+       1 px y la sombra se cierra, como una tecla física. Un solo sistema para toda la app. */
+    :root {
+      --b3-hi: inset 0 1px 0 rgba(255, 255, 255, 0.13);
+      --b3-lo: inset 0 -1px 0 rgba(0, 0, 0, 0.38);
+      --b3-lift: 0 1px 1px rgba(0, 0, 0, 0.35), 0 8px 18px -8px rgba(0, 0, 0, 0.7);
+      --b3-press: inset 0 2px 6px rgba(0, 0, 0, 0.45), 0 1px 1px rgba(0, 0, 0, 0.3);
+      --b3-face: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04) 52%, rgba(255, 255, 255, 0.025));
+    }
+    .btn, .icon-btn, .pg-rec, .pg-wk li button, .ride-btn, .street-chip, .pg-wk-x, .import, .rest-photo, .hrm-btn, .goal-voice, .plan-goal, .part-toggle button[aria-checked="true"] {
+      background-image: var(--b3-face);
+      border-color: rgba(255, 255, 255, 0.11);
+      box-shadow: var(--b3-hi), var(--b3-lo), var(--b3-lift);
+      transition: transform 0.14s var(--ease), box-shadow 0.18s var(--ease), filter 0.2s, background-color 0.2s;
+    }
+    .btn:active, .icon-btn:active, .pg-rec:active, .pg-wk li button:active, .ride-btn:active, .street-chip:active, .pg-wk-x:active, .import:active, .rest-photo:active, .hrm-btn:active, .goal-voice:active, .plan-goal:active {
+      transform: translateY(1px) scale(0.985);
+      box-shadow: var(--b3-press);
+      filter: brightness(0.94);
+    }
+    /* principal: volt con brillo arriba y borde inferior más oscuro, como una pieza sólida */
+    .btn.primary, .street-chip.on, .part-toggle button[aria-checked="true"] {
+      background-color: var(--volt);
+      background-image: linear-gradient(180deg, #efff9a 0%, #d4ff3c 46%, #b4ea12 100%);
+      border-color: rgba(120, 160, 0, 0.55);
+      color: var(--volt-ink);
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -2px 0 rgba(78, 108, 0, 0.45), 0 1px 1px rgba(0, 0, 0, 0.4), 0 10px 22px -8px rgba(212, 255, 60, 0.55);
+    }
+    .btn.primary:active, .street-chip.on:active {
+      background-image: linear-gradient(180deg, #c9f22e, #b8e81a);
+      box-shadow: inset 0 2px 5px rgba(60, 85, 0, 0.55), 0 1px 1px rgba(0, 0, 0, 0.35);
+    }
+    .btn.danger {
+      background-image: linear-gradient(180deg, rgba(255, 110, 85, 0.16), rgba(255, 90, 60, 0.07));
+      box-shadow: inset 0 1px 0 rgba(255, 160, 140, 0.18), var(--b3-lo), var(--b3-lift);
+    }
+    .report-btn { background-image: linear-gradient(180deg, rgba(212, 255, 60, 0.16), rgba(212, 255, 60, 0.05)); border-color: rgba(212, 255, 60, 0.3); }
+    .icon-btn { background-image: radial-gradient(circle at 50% 22%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 70%); }
+    /* botones flotantes sobre el mapa: vidrio con canto iluminado */
+    .glass { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(0, 0, 0, 0.3), var(--shadow); }
+    .locate:active, .brand:active { transform: translateY(1px) scale(0.95); }
+    /* Iniciar y Pausar: esfera con brillo, canto y sombra de contacto; al tocar se hunde */
+    #btn-start {
+      background: radial-gradient(circle at 35% 25%, #f6ffc0 0%, #e2ff6e 22%, var(--volt) 52%, #a8de00 82%, #8cc000 100%);
+      box-shadow: inset 0 3px 2px rgba(255, 255, 255, 0.6), inset 0 -8px 14px rgba(70, 100, 0, 0.45), 0 0 0 7px rgba(212, 255, 60, 0.1), 0 4px 6px rgba(0, 0, 0, 0.45), 0 20px 40px rgba(212, 255, 60, 0.3);
+    }
+    #btn-pause {
+      background: radial-gradient(circle at 35% 25%, #fff1cf 0%, #ffd98a 22%, var(--amber) 55%, #d98a1a 88%);
+      box-shadow: inset 0 3px 2px rgba(255, 255, 255, 0.55), inset 0 -8px 14px rgba(120, 60, 0, 0.45), 0 0 0 7px rgba(255, 181, 71, 0.1), 0 4px 6px rgba(0, 0, 0, 0.45), 0 20px 40px rgba(255, 181, 71, 0.26);
+    }
+    .cta:active { transform: translateY(2px) scale(0.95); filter: brightness(0.96); }
+    #btn-start:active { box-shadow: inset 0 4px 10px rgba(70, 100, 0, 0.55), 0 0 0 5px rgba(212, 255, 60, 0.1), 0 2px 3px rgba(0, 0, 0, 0.45), 0 10px 22px rgba(212, 255, 60, 0.22); }
+    #btn-pause:active { box-shadow: inset 0 4px 10px rgba(120, 60, 0, 0.55), 0 0 0 5px rgba(255, 181, 71, 0.1), 0 2px 3px rgba(0, 0, 0, 0.45), 0 10px 22px rgba(255, 181, 71, 0.2); }
+    .ghost {
+      background: radial-gradient(circle at 40% 25%, rgba(255, 130, 105, 0.28), rgba(255, 90, 60, 0.1) 70%);
+      box-shadow: inset 0 1px 0 rgba(255, 170, 150, 0.28), inset 0 -2px 4px rgba(0, 0, 0, 0.35), 0 6px 16px -6px rgba(0, 0, 0, 0.7);
+    }
+    .ghost:active { transform: translateY(1px) scale(0.94); box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5); }
+    .fly-play {
+      background: radial-gradient(circle at 35% 25%, #f3ffb0, var(--volt) 55%, #a8de00);
+      box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.6), inset 0 -4px 8px rgba(70, 100, 0, 0.4), 0 0 0 6px rgba(212, 255, 60, 0.12), 0 6px 14px rgba(0, 0, 0, 0.5);
+    }
+    .fly-play:active { transform: translateY(1px) scale(0.95); }
+    @media (prefers-reduced-motion: reduce) {
+      .btn, .icon-btn, .cta, .ghost, .pg-rec, .ride-btn { transition: none; }
+    }
   </style>
 <script>
 /* Diagnóstico: si la app falla, muestra el error en pantalla en vez de quedar muerta sin aviso. */
