@@ -323,7 +323,7 @@ $('#cheer-toggle').addEventListener('click', () => {
   cheerOn = !cheerOn;
   try { localStorage.setItem(CHEER_KEY, cheerOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
   renderGoalForm();
-  if (cheerOn) speak('¡Vamos con todo, demoledor! Te doy ánimo en las subidas duras, con el pulso al límite y cuando falte poco.', { force: true });
+  if (cheerOn) speak('¡Vamos con todo, demoledor! Te doy ánimo en las subidas duras, al coronar y cuando falte poco para tu meta.', { force: true });
   else toast('Voz de ánimo desactivada');
 });
 
