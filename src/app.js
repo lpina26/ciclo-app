@@ -36,7 +36,7 @@ import { snapRide, displayPoints, displayRide, remapIndex, checkToken } from './
 import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './trash.js';
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
-  saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
+  saveDraft, loadDraft, loadDraftMirror, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
   initStore, onStoreError, syncMirror, stashRide, rideSaved, storeUnavailable, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
@@ -895,12 +895,15 @@ function stopRide() {
   if (saveRide(ride)) {
     if (stashed) clearDraft();
     rideSaved(ride.id).then((ok) => {
-      if (ok) clearDraft();
+      if (ok) {
+        clearDraft();
+        if (!recs.length) toast('✓ Ride guardado en tu teléfono', 3500);
+      }
       else toast(stashed ? 'Tu ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.' : 'No pude guardar el ride todavía: no cierres Rodada, lo reintento.', 6000);
     });
     movePhotos(liveKey, ride.id).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
     const recs = celebrateRecords(ride);
-    if (!recs.length) toast('Ride guardado');
+    if (!recs.length) toast('Guardando tu ride…');
     renderRides();
     openRide(ride.id);
     if (needsRpe(ride)) openRpeDialog(ride.id);
@@ -4283,6 +4286,8 @@ for (const r of listRides()) {
 }
 renderRides();
 renderStreetsInfo();
+// el ride en curso: de localStorage o, si no está ahí, de la copia espejo
+if (!pendingDraft?.points?.length && recorder.state === 'idle') pendingDraft = await loadDraftMirror();
 if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
 else showRecover();
 renderWeather();

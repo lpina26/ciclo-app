@@ -209,3 +209,23 @@ test('copia espejo: un ride borrado no revive, y los rides sin copia se copian',
   store.resetStore();
   store.useMirror(null);
 });
+
+test('ride en curso: si localStorage se llena, queda en la copia espejo y se recupera', async () => {
+  const mir = memMirror();
+  let draft = null;
+  mir.putDraft = async (d) => { draft = JSON.parse(JSON.stringify(d)); };
+  mir.getDraft = async () => draft;
+  mir.removeDraft = async () => { draft = null; };
+  store.useMirror(mir);
+  globalThis.localStorage = { getItem: () => null, setItem() { throw new Error('QuotaExceeded'); }, removeItem() {} };
+  const ok = store.saveDraft({ startedAt: 1, points: [{ lat: 0, lon: 0, t: 1 }, { lat: 0, lon: 0.001, t: 2 }] });
+  assert.equal(ok, true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.loadDraft(), null);
+  const d = await store.loadDraftMirror();
+  assert.equal(d.points.length, 2);
+  store.clearDraft();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(await store.loadDraftMirror(), null);
+  store.useMirror(null);
+});

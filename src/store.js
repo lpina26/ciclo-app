@@ -11,6 +11,7 @@ const MIRROR = 'rodada-copia-rides';  // copia espejo de cada ride, en otro alma
 // ---------- Copia espejo ----------
 // Cada ride guardado se copia también en la Cache Storage del navegador, que es un almacenamiento
 // distinto de IndexedDB. Si la base de rides falla o se vacía, al abrir Rodada se restaura desde aquí.
+const DRAFT_URL = './__copia/ride-en-curso.json';
 const mirrorUrl = (id) => `./__copia/rides/${encodeURIComponent(id)}.json`;
 const hasCaches = () => typeof globalThis.caches?.open === 'function';
 let mirrorApi = null; // inyectable en pruebas
@@ -21,8 +22,11 @@ function mirror() {
   return {
     put: async (ride) => (await caches.open(MIRROR)).put(mirrorUrl(ride.id), new Response(JSON.stringify(ride), { headers: { 'content-type': 'application/json' } })),
     remove: async (id) => (await caches.open(MIRROR)).delete(mirrorUrl(id)),
-    ids: async () => (await (await caches.open(MIRROR)).keys()).map((q) => decodeURIComponent(q.url.split('/').pop().replace(/\.json$/, ''))),
+    ids: async () => (await (await caches.open(MIRROR)).keys()).filter((q) => q.url.includes('/__copia/rides/')).map((q) => decodeURIComponent(q.url.split('/').pop().replace(/\.json$/, ''))),
     get: async (id) => { const res = await (await caches.open(MIRROR)).match(mirrorUrl(id)); return res ? res.json() : null; },
+    putDraft: async (d) => (await caches.open(MIRROR)).put(DRAFT_URL, new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json' } })),
+    getDraft: async () => { const res = await (await caches.open(MIRROR)).match(DRAFT_URL); return res ? res.json() : null; },
+    removeDraft: async () => (await caches.open(MIRROR)).delete(DRAFT_URL),
   };
 }
 
@@ -300,11 +304,30 @@ export function newRideId() {
 
 // Borrador: el ride en curso se guarda mientras se graba, para no perderlo si la página se cierra.
 export function saveDraft(draft) {
+  const d = { ...draft, savedAt: Date.now() };
+  // copia del ride en curso también en el segundo almacenamiento (cada 20 s como máximo)
+  if (d.savedAt - lastDraftMirror >= 20000) {
+    lastDraftMirror = d.savedAt;
+    try { mirror()?.putDraft?.(d).catch(() => {}); } catch { /* sin copia */ }
+  }
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, savedAt: Date.now() }));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
     return true;
   } catch {
-    return false;
+    // sin espacio en localStorage: el ride en curso sigue protegido en la copia espejo
+    lastDraftMirror = d.savedAt;
+    try { mirror()?.putDraft?.(d).catch(() => {}); return !!mirror(); } catch { return false; }
+  }
+}
+let lastDraftMirror = 0;
+
+/** Borrador desde la copia espejo (si el de localStorage no está). */
+export async function loadDraftMirror() {
+  try {
+    const d = await mirror()?.getDraft?.();
+    return d && Array.isArray(d.points) && d.points.length ? d : null;
+  } catch {
+    return null;
   }
 }
 
@@ -319,6 +342,8 @@ export function loadDraft() {
 }
 
 export function clearDraft() {
+  lastDraftMirror = 0;
+  try { mirror()?.removeDraft?.().catch(() => {}); } catch { /* sin copia */ }
   try {
     localStorage.removeItem(DRAFT_KEY);
   } catch {
