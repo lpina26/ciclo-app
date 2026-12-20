@@ -69,10 +69,11 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
+// Las cachés "rodada-copia-…" son la copia espejo de los rides: nunca se borran al actualizar.
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== TILE_CACHE && !k.startsWith('rodada-copia')).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

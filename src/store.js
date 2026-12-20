@@ -6,6 +6,58 @@
 const KEY = 'ciclo:rides';
 const DRAFT_KEY = 'ciclo:draft';
 const UNSAVED_KEY = 'ciclo:unsaved'; // rides terminados que la base aún no confirma
+const MIRROR = 'rodada-copia-rides';  // copia espejo de cada ride, en otro almacenamiento del teléfono
+
+// ---------- Copia espejo ----------
+// Cada ride guardado se copia también en la Cache Storage del navegador, que es un almacenamiento
+// distinto de IndexedDB. Si la base de rides falla o se vacía, al abrir Rodada se restaura desde aquí.
+const mirrorUrl = (id) => `./__copia/rides/${encodeURIComponent(id)}.json`;
+const hasCaches = () => typeof globalThis.caches?.open === 'function';
+let mirrorApi = null; // inyectable en pruebas
+
+function mirror() {
+  if (mirrorApi) return mirrorApi;
+  if (!hasCaches()) return null;
+  return {
+    put: async (ride) => (await caches.open(MIRROR)).put(mirrorUrl(ride.id), new Response(JSON.stringify(ride), { headers: { 'content-type': 'application/json' } })),
+    remove: async (id) => (await caches.open(MIRROR)).delete(mirrorUrl(id)),
+    ids: async () => (await (await caches.open(MIRROR)).keys()).map((q) => decodeURIComponent(q.url.split('/').pop().replace(/\.json$/, ''))),
+    get: async (id) => { const res = await (await caches.open(MIRROR)).match(mirrorUrl(id)); return res ? res.json() : null; },
+  };
+}
+
+/** Pruebas: reemplaza la copia espejo. */
+export function useMirror(api) {
+  mirrorApi = api;
+}
+
+const mirrorPut = (ride) => { try { mirror()?.put(ride).catch(() => {}); } catch { /* sin copia */ } };
+const mirrorRemove = (id) => { try { mirror()?.remove(id).catch(() => {}); } catch { /* sin copia */ } };
+
+/**
+ * Compara la base con la copia espejo: restaura en la base los rides que solo están en la copia
+ * y copia en el espejo los que aún no tienen copia. Devuelve cuántos rides se restauraron.
+ */
+export async function syncMirror() {
+  const m = mirror();
+  if (!m || !cache) return 0;
+  let ids;
+  try { ids = new Set(await m.ids()); } catch { return 0; }
+  const back = [];
+  for (const id of ids) {
+    if (cache.has(id)) continue;
+    try {
+      const r = await m.get(id);
+      if (r && typeof r.id === 'string' && Array.isArray(r.points)) back.push(r);
+    } catch { /* copia ilegible: se ignora */ }
+  }
+  if (back.length) {
+    for (const r of back) cache.set(r.id, r);
+    try { await backend.putMany(back); } catch (err) { onError(err); }
+  }
+  for (const r of cache.values()) if (!ids.has(r.id)) mirrorPut(r);
+  return back.length;
+}
 const MAX_RIDES = 60;           // solo en el modo localStorage
 const RIDES_DB = 'rodada-rides';
 
@@ -196,6 +248,7 @@ export function getRide(id) {
 export function saveRide(ride) {
   if (cache) {
     cache.set(ride.id, ride);
+    mirrorPut(ride);
     const p = backend.put(ride).then(() => { unstashRide(ride.id); return true; }, (err) => { onError(err); return false; });
     writes.set(ride.id, p);
     return true;
@@ -209,6 +262,7 @@ export function saveRide(ride) {
 }
 
 export function deleteRide(id) {
+  mirrorRemove(id);
   if (cache) {
     cache.delete(id);
     persist(backend.remove(id));

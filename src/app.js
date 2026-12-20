@@ -37,7 +37,7 @@ import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './t
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
-  initStore, onStoreError, stashRide, rideSaved, storeUnavailable, backupData, restoreBackup, getHrMax, setHrMax,
+  initStore, onStoreError, syncMirror, stashRide, rideSaved, storeUnavailable, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
 import { backupDue, backupAgeText } from './backup.js';
@@ -4246,6 +4246,12 @@ setStatus('idle', 'Listo');
 if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
 onStoreError(() => toast('No se pudo guardar en el teléfono. Cierra Rodada y vuelve a abrirla; si sigue, revisa el espacio disponible.', 5000));
 await initStore();
+// copia espejo: si la base perdió rides, vuelven desde la copia; si no, se completa la copia
+syncMirror().then((n) => {
+  if (!n) return;
+  renderRides();
+  toast(n === 1 ? 'Recuperé 1 ride desde la copia de seguridad del teléfono.' : `Recuperé ${n} rides desde la copia de seguridad del teléfono.`, 6000);
+}).catch(() => {});
 if (storeUnavailable()) {
   // no es que no haya rides: el teléfono no dejó leerlos esta vez
   setTimeout(() => toast('No pude abrir tus rides guardados. Cierra Rodada del todo y vuelve a abrirla: tus datos siguen en el teléfono.', 9000), 1200);

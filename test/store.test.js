@@ -167,3 +167,45 @@ test('si la base falla al guardar, el ride no se pierde: se recupera al volver a
   assert.equal(mem.get('ciclo:unsaved'), undefined);
   store.resetStore();
 });
+
+function memMirror() {
+  const m = new Map();
+  return { m, put: async (r) => { m.set(r.id, JSON.parse(JSON.stringify(r))); }, remove: async (id) => { m.delete(id); }, ids: async () => [...m.keys()], get: async (id) => m.get(id) ?? null };
+}
+
+test('copia espejo: si la base se vacía, los rides vuelven desde la copia', async () => {
+  const mir = memMirror();
+  store.useMirror(mir);
+  await store.initStore({ using: memBackend() });
+  store.saveRide({ ...ride('lunes', 1000), points: [{ lat: 0, lon: 0, t: 1 }] });
+  store.saveRide({ ...ride('domingo', 2000), points: [{ lat: 0, lon: 0, t: 2 }] });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(mir.m.size, 2);
+  store.resetStore();
+  // la base del teléfono aparece vacía
+  const vacia = memBackend();
+  await store.initStore({ using: vacia });
+  assert.equal(store.listRides().length, 0);
+  assert.equal(await store.syncMirror(), 2);
+  assert.deepEqual(store.listRides().map((r) => r.id), ['domingo', 'lunes']);
+  assert.ok(vacia.m.has('domingo'));
+  store.resetStore();
+  store.useMirror(null);
+});
+
+test('copia espejo: un ride borrado no revive, y los rides sin copia se copian', async () => {
+  const mir = memMirror();
+  store.useMirror(mir);
+  const b = memBackend([{ ...ride('viejo', 500), points: [] }]);
+  await store.initStore({ using: b });
+  assert.equal(await store.syncMirror(), 0);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(mir.m.has('viejo'));
+  store.deleteRide('viejo');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(mir.m.has('viejo'), false);
+  assert.equal(await store.syncMirror(), 0);
+  assert.equal(store.getRide('viejo'), null);
+  store.resetStore();
+  store.useMirror(null);
+});
