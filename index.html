@@ -759,6 +759,9 @@
     .goal-voice .ico { width: 16px; height: 16px; }
     .voice-row { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
     .voice-row[hidden] { display: none; }
+    /* selectores con el estilo de Rodada (Safari les pone fondo blanco si no) */
+    .goal select, .voice-row select { -webkit-appearance: none; appearance: none; padding-right: 30px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23d4ff3c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 11px 8px; }
+    .goal select option, .voice-row select option { background: #15181d; color: #f2f4f7; }
     .voice-row select { max-width: 230px; height: 32px; margin-left: 6px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: 600 12px var(--font); }
     body[data-state="recording"] .sheet-body > .voice-row, body[data-state="paused"] .sheet-body > .voice-row { display: none; }
     .goal-voice[aria-pressed="true"] { color: var(--volt); border-color: rgba(212, 255, 60, 0.35); background: rgba(212, 255, 60, 0.08); }
@@ -1335,6 +1338,10 @@
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
           <span>Voz cada 5 km</span>
         </button>
+        <button class="goal-voice" id="cheer-toggle" type="button" aria-pressed="true" title="Frases de ánimo en subidas duras, con el pulso al límite y cuando falta poco">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5.5 13.5H11L10 21l7.5-10.5H12z"/></svg>
+          <span>Ánimo</span>
+        </button>
         <button class="goal-voice" id="autopause-toggle" type="button" aria-pressed="true" title="Detiene el cronómetro cuando te detienes">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/></svg>
           <span>Pausa automática</span>
@@ -1388,7 +1395,7 @@
           <ul id="trash-list"></ul>
         </div>
         <div id="workshop" class="workshop"></div>
-        <p class="legal">Rodada <span id="app-version">v43</span> · © 2026 L. Pina · Todos los derechos reservados</p>
+        <p class="legal">Rodada <span id="app-version">v44</span> · © 2026 L. Pina · Todos los derechos reservados</p>
       </div>
     </div>
   </section>

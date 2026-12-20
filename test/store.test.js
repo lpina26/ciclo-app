@@ -127,3 +127,43 @@ test('respaldo: exporta y restaura sin duplicar', () => {
   assert.deepEqual(store.restoreBackup(data), { added: 0, skipped: 1, invalid: 0 });
   assert.throws(() => store.restoreBackup({ rides: [] }), /respaldo de Rodada/);
 });
+
+test('al abrir, si la base falla una vez, reintenta y muestra los rides (no una lista vacía)', async () => {
+  const b = memBackend([ride('guardado', 1000)]);
+  const getAll = b.getAll;
+  let n = 0;
+  b.getAll = async () => { n += 1; if (n === 1) throw new Error('Connection to Indexed Database server lost'); return getAll(); };
+  assert.equal(await store.initStore({ using: b }), 'idb');
+  assert.deepEqual(store.listRides().map((r) => r.id), ['guardado']);
+  assert.equal(store.storeUnavailable(), false);
+  store.resetStore();
+});
+
+test('ride terminado: la copia de seguridad se borra solo cuando la base confirma', async () => {
+  const b = memBackend();
+  await store.initStore({ using: b });
+  const r = { ...ride('hoy', 5000), points: [{ lat: 0, lon: 0, t: 1 }] };
+  assert.equal(store.stashRide(r), true);
+  store.saveRide(r);
+  assert.equal(await store.rideSaved('hoy'), true);
+  assert.equal(mem.get('ciclo:unsaved'), undefined);
+  store.resetStore();
+});
+
+test('si la base falla al guardar, el ride no se pierde: se recupera al volver a abrir', async () => {
+  const mala = memBackend();
+  mala.put = async () => { throw new Error('Connection to Indexed Database server lost'); };
+  await store.initStore({ using: mala });
+  const r = { ...ride('hoy', 5000), points: [{ lat: 0, lon: 0, t: 1 }] };
+  store.stashRide(r);
+  store.saveRide(r);
+  assert.equal(await store.rideSaved('hoy'), false);
+  store.resetStore();
+  // se cierra y se vuelve a abrir Rodada, ya con la base sana
+  const buena = memBackend();
+  await store.initStore({ using: buena });
+  assert.deepEqual(store.listRides().map((x) => x.id), ['hoy']);
+  assert.ok(buena.m.has('hoy'));
+  assert.equal(mem.get('ciclo:unsaved'), undefined);
+  store.resetStore();
+});

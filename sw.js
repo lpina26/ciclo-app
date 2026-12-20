@@ -2,7 +2,7 @@
 // Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
 // Los rides viven en IndexedDB (store.js); aquí sólo se guardan archivos.
 
-const SHELL_CACHE = 'ciclo-shell-v43';
+const SHELL_CACHE = 'ciclo-shell-v44';
 const TILE_CACHE = 'ciclo-tiles-v1';
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
@@ -39,6 +39,7 @@ const SHELL = [
   './src/safety.js',
   './src/weather.js',
   './src/voice.js',
+  './src/cheer.js',
   './src/merge.js',
   './src/videos.js',
   './src/backup.js',
@@ -106,7 +107,9 @@ const isEmpty = (res) => res.headers.get('content-length') === '0';
 function networkFirst(req) {
   // no-cache: siempre pregunta al servidor si hay versión nueva (respuesta corta si no cambió).
   // Sin esto, el teléfono podía seguir 10 minutos con la versión anterior tras publicar.
-  return fetch(req, { cache: 'no-cache' })
+  // una navegación no se puede copiar con opciones: se pide por su URL
+  const fresh = req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' });
+  return fresh
     .then((res) => {
       if (res.ok && isEmpty(res)) return caches.match(req).then((hit) => hit || res);
       if (res.ok) {

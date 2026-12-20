@@ -20,6 +20,7 @@ import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
+import { Cheer, effortMoment } from './cheer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, addClip, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
@@ -36,7 +37,7 @@ import { trashRide, listTrash, getTrashed, removeTrashed, purgeTrash } from './t
 import {
   listRides, getRide, saveRide, deleteRide, newRideId,
   saveDraft, loadDraft, clearDraft, getWeight, setWeight, getGoal, setGoal, getVoice, setVoice, getAutoPause, setAutoPause,
-  initStore, onStoreError, backupData, restoreBackup, getHrMax, setHrMax,
+  initStore, onStoreError, stashRide, rideSaved, storeUnavailable, backupData, restoreBackup, getHrMax, setHrMax,
 } from './store.js';
 import { createMap } from './map.js';
 import { backupDue, backupAgeText } from './backup.js';
@@ -200,6 +201,8 @@ els.weight.addEventListener('change', () => {
 // ---------- Objetivo y reporte cada 5 km ----------
 let goal = getGoal();
 let voiceOn = getVoice();
+const CHEER_KEY = 'ciclo:cheer';
+let cheerOn = (() => { try { return localStorage.getItem(CHEER_KEY) !== 'off'; } catch { return true; } })();
 let liveSplits = [];   // tramos de 5 km ya completados en el ride en curso
 let announced = 0;     // cuántos tramos ya se anunciaron
 
@@ -222,6 +225,7 @@ function renderGoalForm() {
   }
   els.goalDist.value = goal.distanceKm || '';
   els.voice.setAttribute('aria-pressed', String(voiceOn));
+  $('#cheer-toggle').setAttribute('aria-pressed', String(cheerOn));
   els.autoPause.setAttribute('aria-pressed', String(autoPauseOn));
 }
 
@@ -302,7 +306,26 @@ if ('speechSynthesis' in window) {
   $('#voice-test').addEventListener('click', () => speak('Kilómetro cinco. Vas a veinticinco kilómetros por hora.', { force: true }));
 }
 
+// ---------- Voz de ánimo en los momentos de esfuerzo límite ----------
+let cheer = new Cheer();
+$('#cheer-toggle').addEventListener('click', () => {
+  cheerOn = !cheerOn;
+  try { localStorage.setItem(CHEER_KEY, cheerOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
+  renderGoalForm();
+  if (cheerOn) speak('¡Vamos con todo, demoledor! Te doy ánimo en las subidas duras, con el pulso al límite y cuando falte poco.', { force: true });
+  else toast('Voz de ánimo desactivada');
+});
+
+function maybeCheer(points, m) {
+  if (!cheerOn || !voiceOn || recorder.state !== 'recording' || autoPaused) return;
+  if ('speechSynthesis' in window && speechSynthesis.speaking) return; // no pisar otro aviso
+  const moment = effortMoment(points, { hrMax: hrMaxFor({ hrMax }), goalPct: goalProgress(goal, m) });
+  const line = cheer.next(moment, Date.now());
+  if (line) speak(line);
+}
+
 function resetCoach(points = []) {
+  cheer = new Cheer();
   liveSplits = splitReport(points, { weightKg, hrMax: hrMaxFor({ hrMax }) }).filter((s) => !s.partial);
   announced = liveSplits.length;
 }
@@ -664,6 +687,7 @@ function renderLive(points) {
   if (hrm) renderLiveHr();
   mapView.setTrack(points);
   renderCoach(m, points);
+  if (startedAt && points.length) maybeCheer(points, m);
   renderWindChip(points);
   if (restOn) {
     $('#rest-km').textContent = fmtKm(m.distanceM);
@@ -861,8 +885,19 @@ function stopRide() {
   const liveKey = liveRideKey(startedAt);
   startedAt = 0;
   els.coach.hidden = true;
+  // marcador a cero: el ride ya está en su ficha; la pantalla queda lista para el siguiente
+  activeMs = 0;
+  renderLive([]);
+  updateClock();
+  // El borrador se borra solo cuando el ride está a salvo: copia inmediata aparte o, si no
+  // cabe, cuando la base del teléfono confirma. Así un corte en el guardado nunca lo pierde.
+  const stashed = stashRide(ride);
   if (saveRide(ride)) {
-    clearDraft();
+    if (stashed) clearDraft();
+    rideSaved(ride.id).then((ok) => {
+      if (ok) clearDraft();
+      else toast(stashed ? 'Tu ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.' : 'No pude guardar el ride todavía: no cierres Rodada, lo reintento.', 6000);
+    });
     movePhotos(liveKey, ride.id).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
     const recs = celebrateRecords(ride);
     if (!recs.length) toast('Ride guardado');
@@ -4209,8 +4244,12 @@ $('#brand').addEventListener('click', () => {
 setControls('idle');
 setStatus('idle', 'Listo');
 if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
-onStoreError(() => toast('No se pudo guardar en el teléfono: revisa el espacio disponible', 5000));
+onStoreError(() => toast('No se pudo guardar en el teléfono. Cierra Rodada y vuelve a abrirla; si sigue, revisa el espacio disponible.', 5000));
 await initStore();
+if (storeUnavailable()) {
+  // no es que no haya rides: el teléfono no dejó leerlos esta vez
+  setTimeout(() => toast('No pude abrir tus rides guardados. Cierra Rodada del todo y vuelve a abrirla: tus datos siguen en el teléfono.', 9000), 1200);
+}
 // pide al navegador no borrar los datos de Rodada aunque falte espacio; si lo acepta, se muestra en Respaldo
 navigator.storage?.persist?.().then((ok) => { storageProtected = ok === true; renderBackupInfo(listRides()); }).catch(() => {});
 setTimeout(maybeRemindBackup, 3000);

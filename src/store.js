@@ -5,6 +5,7 @@
 
 const KEY = 'ciclo:rides';
 const DRAFT_KEY = 'ciclo:draft';
+const UNSAVED_KEY = 'ciclo:unsaved'; // rides terminados que la base aún no confirma
 const MAX_RIDES = 60;           // solo en el modo localStorage
 const RIDES_DB = 'rodada-rides';
 
@@ -26,8 +27,11 @@ function idbBackend(idb) {
     req.onerror = () => reject(req.error);
   });
   let dbp = null;
-  const db = () => (dbp ||= open());
-  const tx = async (mode, fn) => {
+  const db = () => (dbp ||= open().then((d) => {
+    d.onclose = () => { dbp = null; }; // el sistema cerró la base: la próxima vez se reabre
+    return d;
+  }, (err) => { dbp = null; throw err; }));
+  const once = async (mode, fn) => {
     const d = await db();
     return new Promise((resolve, reject) => {
       const t = d.transaction('rides', mode);
@@ -36,6 +40,23 @@ function idbBackend(idb) {
       t.onerror = () => reject(t.error);
       t.onabort = () => reject(t.error);
     });
+  };
+  // Safari en iPhone a veces pierde la conexión con la base ("Connection to Indexed Database
+  // server lost") cuando la app pasó rato en segundo plano, típico en un ride largo. Los datos
+  // siguen ahí: basta con reabrir la conexión y reintentar.
+  const tx = async (mode, fn) => {
+    let last;
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        return await once(mode, fn);
+      } catch (err) {
+        last = err;
+        try { (await dbp)?.close(); } catch { /* ya cerrada */ }
+        dbp = null;
+        await new Promise((res) => setTimeout(res, 150 * (i + 1)));
+      }
+    }
+    throw last;
   };
   return {
     getAll: () => tx('readonly', (st) => st.getAll()),
@@ -49,12 +70,28 @@ function idbBackend(idb) {
  * Abre el almacenamiento de rides. Migra los rides antiguos de localStorage la primera vez.
  * Devuelve 'idb' o 'local'. `using` permite inyectar un backend (pruebas).
  */
-export async function initStore({ using } = {}) {
+export async function initStore({ using, retries = 3 } = {}) {
   try {
     const b = using || (globalThis.indexedDB ? idbBackend(globalThis.indexedDB) : null);
     if (!b) return 'local';
-    const all = await b.getAll();
+    let all;
+    for (let i = 0; ; i += 1) {
+      try {
+        all = await b.getAll();
+        break;
+      } catch (err) {
+        if (i + 1 >= retries) throw err;
+        await new Promise((res) => setTimeout(res, 300 * (i + 1)));
+      }
+    }
     const map = new Map(all.map((r) => [r.id, r]));
+    // rides que quedaron sin confirmar (la app se cerró o la base falló al guardarlos)
+    const pend = readUnsaved().filter((r) => !map.has(r.id));
+    if (pend.length) {
+      await b.putMany(pend);
+      for (const r of pend) map.set(r.id, r);
+    }
+    try { localStorage.removeItem(UNSAVED_KEY); } catch { /* nada */ }
     const legacy = read();
     if (legacy.length) {
       const nuevos = legacy.filter((r) => !map.has(r.id));
@@ -64,18 +101,63 @@ export async function initStore({ using } = {}) {
     }
     cache = map;
     backend = b;
+    storeFailed = false;
     return 'idb';
   } catch {
     cache = null;
     backend = null;
+    storeFailed = true;
     return 'local';
   }
+}
+
+let storeFailed = false;
+/** true si no se pudo abrir la base de rides (la lista que se ve puede estar incompleta). */
+export function storeUnavailable() {
+  return storeFailed;
+}
+
+function readUnsaved() {
+  try {
+    const list = JSON.parse(localStorage.getItem(UNSAVED_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((r) => r && typeof r.id === 'string' && Array.isArray(r.points)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeUnsaved(list) {
+  try {
+    if (list.length) localStorage.setItem(UNSAVED_KEY, JSON.stringify(list));
+    else localStorage.removeItem(UNSAVED_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Copia de seguridad inmediata (síncrona) de un ride recién terminado. Devuelve true si quedó escrita. */
+export function stashRide(ride) {
+  return writeUnsaved([...readUnsaved().filter((r) => r.id !== ride.id), ride]);
+}
+
+function unstashRide(id) {
+  const list = readUnsaved();
+  if (list.some((r) => r.id === id)) writeUnsaved(list.filter((r) => r.id !== id));
+}
+
+const writes = new Map(); // id → promesa de la última escritura (true si la base la confirmó)
+
+/** Promesa: true cuando el ride quedó confirmado en el teléfono, false si no se pudo. */
+export function rideSaved(id) {
+  return writes.get(id) || Promise.resolve(!!getRide(id));
 }
 
 /** Vuelve al modo localStorage (pruebas). */
 export function resetStore() {
   cache = null;
   backend = null;
+  storeFailed = false;
 }
 
 function persist(p) {
@@ -114,12 +196,16 @@ export function getRide(id) {
 export function saveRide(ride) {
   if (cache) {
     cache.set(ride.id, ride);
-    persist(backend.put(ride));
+    const p = backend.put(ride).then(() => { unstashRide(ride.id); return true; }, (err) => { onError(err); return false; });
+    writes.set(ride.id, p);
     return true;
   }
   const list = read().filter((r) => r.id !== ride.id);
   list.unshift(ride);
-  return write(list.slice(0, MAX_RIDES));
+  const ok = write(list.slice(0, MAX_RIDES));
+  if (ok) unstashRide(ride.id);
+  writes.set(ride.id, Promise.resolve(ok));
+  return ok;
 }
 
 export function deleteRide(id) {
