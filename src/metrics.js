@@ -143,8 +143,14 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
   const accepted = [];   // puntos que cuentan como avance, en orden
   const segs = [];       // tramos en movimiento: índice del punto final, distancia y tiempo
 
-  for (const p of points) {
-    if (p.acc != null && p.acc > MAX_ACCURACY_M) continue;
+  let pendingSeg = false;   // pausa marcada en un punto impreciso: pasa al siguiente punto válido
+  for (const raw of points) {
+    if (raw.acc != null && raw.acc > MAX_ACCURACY_M) {
+      if (raw.seg) pendingSeg = true;
+      continue;
+    }
+    const p = pendingSeg && !raw.seg ? { ...raw, seg: true } : raw;
+    pendingSeg = false;
 
     if (!first) first = p;
     last = p;

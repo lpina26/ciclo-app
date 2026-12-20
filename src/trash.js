@@ -1,34 +1,13 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Descartados: un ride descartado o eliminado no se borra de verdad. Queda aquí 30 días por si fue un error.
 // Una base propia (IndexedDB), separada de los rides y de las fotos.
+import { idbRunner } from './idb.js';
 
 const DB_NAME = 'rodada-trash';
 const STORE = 'rides';
 export const TRASH_DAYS = 30;
 
-let dbPromise = null;
-function db() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-  return dbPromise;
-}
-
-async function run(mode, fn) {
-  const d = await db();
-  return new Promise((resolve, reject) => {
-    const tx = d.transaction(STORE, mode);
-    const result = fn(tx.objectStore(STORE));
-    tx.oncomplete = () => resolve(result?.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
-}
+const run = idbRunner(DB_NAME, STORE, (d) => { d.createObjectStore(STORE, { keyPath: 'id' }); });
 
 /** Guarda el ride en Descartados. Falla (rechaza) si no se pudo: quien llama no debe borrar nada entonces. */
 export async function trashRide(ride) {

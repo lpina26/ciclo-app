@@ -1,13 +1,50 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Entrenamiento: reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones según el objetivo.
 // Funciones puras: se usan en vivo, en el detalle del ride y en el video.
-import { computeMetrics, haversine } from './metrics.js';
+import { computeMetrics, haversine, MAX_ACCURACY_M, MIN_STEP_M, MAX_GAP_S, GAP_RIDE_KMH, MAX_PLAUSIBLE_KMH } from './metrics.js';
 import { rideEffort, intensityLevel } from './effort.js';
 
-// Distancia acumulada sin contar el trayecto durante una pausa.
+// Distancia acumulada por punto, con los mismos filtros que los km de la pantalla (computeMetrics):
+// sin puntos imprecisos, sin el ruido del GPS detenido, sin saltos imposibles y sin el trayecto
+// de una pausa. Así el aviso del km 5 coincide con lo que muestra la pantalla.
 function trainingCum(points) {
-  const cum = [0];
-  for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + (points[i].seg ? 0 : haversine(points[i - 1], points[i])));
+  const cum = [];
+  let d = 0;
+  let prev = null;
+  let pendingSeg = false;
+  for (const p of points) {
+    if (p.acc != null && p.acc > MAX_ACCURACY_M) {
+      if (p.seg) pendingSeg = true;
+      cum.push(d);
+      continue;
+    }
+    const seg = p.seg || pendingSeg;
+    pendingSeg = false;
+    if (!prev || seg) {
+      prev = p;
+      cum.push(d);
+      continue;
+    }
+    const step = haversine(prev, p);
+    const dtS = (p.t - prev.t) / 1000;
+    const kmh = dtS > 0 ? (step / dtS) * 3.6 : Infinity;
+    if (step < Math.max(MIN_STEP_M, Math.min(p.acc ?? 0, 20) * 0.5)) {
+      cum.push(d); // detenido o ruido: no avanza, el ancla se mantiene
+      continue;
+    }
+    if (kmh > MAX_PLAUSIBLE_KMH) {
+      cum.push(d); // salto imposible
+      continue;
+    }
+    if (!p.gap && dtS > MAX_GAP_S && kmh < GAP_RIDE_KMH) {
+      prev = p; // hueco largo detenido: no suma
+      cum.push(d);
+      continue;
+    }
+    d += step;
+    prev = p;
+    cum.push(d);
+  }
   return cum;
 }
 

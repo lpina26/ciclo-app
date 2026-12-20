@@ -46,8 +46,8 @@ export function parseGpx(text) {
   while ((m = re.exec(text)) !== null) {
     const attrs = m[1] ?? '';
     const body = m[2] ?? '';
-    const lat = parseFloat(/lat="([^"]+)"/.exec(attrs)?.[1]);
-    const lon = parseFloat(/lon="([^"]+)"/.exec(attrs)?.[1]);
+    const lat = parseFloat(/lat=["']([^"']+)["']/.exec(attrs)?.[1]);
+    const lon = parseFloat(/lon=["']([^"']+)["']/.exec(attrs)?.[1]);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
     const eleRaw = /<ele>([^<]+)<\/ele>/.exec(body)?.[1];
     const timeRaw = /<time>([^<]+)<\/time>/.exec(body)?.[1];

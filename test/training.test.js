@@ -154,3 +154,18 @@ test('pantalla apagada pedaleando: el hueco cuenta en línea recta aunque sea la
   const sin = computeMetrics([...a, { ...jump, gap: undefined }]);
   assert.ok(Math.abs(sin.distanceM - 6333) < 120, `sin marca ${sin.distanceM}`);
 });
+
+test('los tramos de 5 km miden igual que los km de la pantalla (ruido de GPS detenido)', async () => {
+  const { splitReport } = await import('../src/training.js');
+  const { computeMetrics } = await import('../src/metrics.js');
+  const pts = [];
+  let t = 0;
+  // 6 km a 25 km/h, con 10 min detenido en un semáforo largo con ruido de ±1,5 m
+  for (let i = 0; i <= 600; i++) { pts.push({ lat: -33.42, lon: -70.6 + (i * 10) / 92900, t, acc: 5 }); t += 1440; }
+  const last = pts[pts.length - 1];
+  for (let k = 0; k < 300; k++) { pts.push({ lat: last.lat + (k % 2 ? 1 : -1) * 0.0000135, lon: last.lon, t, acc: 8 }); t += 2000; }
+  const m = computeMetrics(pts);
+  const s = splitReport(pts, {});
+  const full = s.filter((x) => !x.partial);
+  assert.equal(full.length, Math.floor(m.distanceM / 5000));
+});

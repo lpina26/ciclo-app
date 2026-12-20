@@ -40,6 +40,7 @@ const SHELL = [
   './src/weather.js',
   './src/voice.js',
   './src/cheer.js',
+  './src/idb.js',
   './src/merge.js',
   './src/videos.js',
   './src/backup.js',

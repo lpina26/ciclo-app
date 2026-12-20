@@ -1,7 +1,6 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Retos mensuales: metas del mes calculadas desde tu historial (un poco más que tu promedio),
 // fijas durante todo el mes. Funciones puras.
-import { extraTotals } from './complete.js';
 const pad = (n) => String(n).padStart(2, '0');
 
 export const monthKey = (t) => {
@@ -17,8 +16,8 @@ export function monthRange(key) {
 export const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 export const monthName = (key) => MONTHS[Number(key.split('-')[1]) - 1];
 
-const kmOf = (r) => ((r.metrics?.distanceM || 0) + (extraTotals(r)?.distanceM || 0)) / 1000;
-const climbOf = (r) => (r.metrics?.climbM || 0) + (extraTotals(r)?.climbM || 0);
+const kmOf = (r) => (r.metrics?.distanceM || 0) / 1000; // incluye los tramos completados
+const climbOf = (r) => r.metrics?.climbM || 0;
 const roundTo = (v, step) => Math.round(v / step) * step;
 
 function totals(rides, key) {

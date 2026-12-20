@@ -1,36 +1,12 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Videos creados del ride: se guardan en el teléfono (IndexedDB) para no volver a renderizarlos.
 // Una base propia, para no tocar la de las fotos.
+import { idbRunner } from './idb.js';
 
 const DB_NAME = 'rodada-videos';
 const STORE = 'videos';
 
-let dbPromise = null;
-function db() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-        store.createIndex('rideId', 'rideId');
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-  return dbPromise;
-}
-
-async function run(mode, fn) {
-  const d = await db();
-  return new Promise((resolve, reject) => {
-    const tx = d.transaction(STORE, mode);
-    const result = fn(tx.objectStore(STORE));
-    tx.oncomplete = () => resolve(result?.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
-}
+const run = idbRunner(DB_NAME, STORE, (d) => { d.createObjectStore(STORE, { keyPath: 'id' }).createIndex('rideId', 'rideId'); });
 
 /** Guarda un video del ride. Devuelve el registro con su id. */
 export async function saveVideo(rideId, { blob, fileName, format, durationS }) {

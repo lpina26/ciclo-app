@@ -1,6 +1,5 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Mantenimiento de la bici: km desde el último cambio de cada componente. Funciones puras.
-import { extraTotals } from './complete.js';
 export const DEFAULT_PARTS = [
   { id: 'lube', name: 'Lubricar cadena', everyKm: 250, tip: 'Limpia y lubrica la cadena: rueda más suave y dura más.' },
   { id: 'chain', name: 'Cadena', everyKm: 3000, tip: 'Mide el estiramiento con un medidor: cambiarla a tiempo cuida piñones y platos.' },
@@ -11,7 +10,7 @@ export const DEFAULT_PARTS = [
   { id: 'service', name: 'Mantención general', everyKm: 5000, tip: 'Rodamientos, cables, ajuste de cambios y apriete general.' },
 ];
 
-const kmOf = (r) => ((r.metrics?.distanceM || 0) + (extraTotals(r)?.distanceM || 0)) / 1000;
+const kmOf = (r) => (r.metrics?.distanceM || 0) / 1000; // incluye los tramos completados
 
 /** Estado de cada componente: km desde `since` (+ los que ya traía), porcentaje y alerta. */
 export function partsStatus(parts, rides) {

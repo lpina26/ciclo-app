@@ -13,6 +13,9 @@ const MIRROR = 'rodada-copia-rides';  // copia espejo de cada ride, en otro alma
 // distinto de IndexedDB. Si la base de rides falla o se vacía, al abrir Rodada se restaura desde aquí.
 const DRAFT_URL = './__copia/ride-en-curso.json';
 const mirrorUrl = (id) => `./__copia/rides/${encodeURIComponent(id)}.json`;
+const DELETED_KEY = 'ciclo:borrados'; // ids borrados: la copia espejo no debe revivirlos
+const readDeleted = () => { try { const l = JSON.parse(localStorage.getItem(DELETED_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
+const writeDeleted = (l) => { try { if (l.length) localStorage.setItem(DELETED_KEY, JSON.stringify(l.slice(-300))); else localStorage.removeItem(DELETED_KEY); } catch { /* sin espacio */ } };
 const hasCaches = () => typeof globalThis.caches?.open === 'function';
 let mirrorApi = null; // inyectable en pruebas
 
@@ -20,10 +23,18 @@ function mirror() {
   if (mirrorApi) return mirrorApi;
   if (!hasCaches()) return null;
   return {
-    put: async (ride) => (await caches.open(MIRROR)).put(mirrorUrl(ride.id), new Response(JSON.stringify(ride), { headers: { 'content-type': 'application/json' } })),
-    remove: async (id) => (await caches.open(MIRROR)).delete(mirrorUrl(id)),
-    ids: async () => (await (await caches.open(MIRROR)).keys()).filter((q) => q.url.includes('/__copia/rides/')).map((q) => decodeURIComponent(q.url.split('/').pop().replace(/\.json$/, ''))),
-    get: async (id) => { const res = await (await caches.open(MIRROR)).match(mirrorUrl(id)); return res ? res.json() : null; },
+    put: async (ride) => {
+      const c = await caches.open(MIRROR);
+      await c.delete(mirrorUrl(ride.id), { ignoreSearch: true });
+      await c.put(`${mirrorUrl(ride.id)}?u=${ride.updatedAt || 0}`, new Response(JSON.stringify(ride), { headers: { 'content-type': 'application/json' } }));
+    },
+    remove: async (id) => (await caches.open(MIRROR)).delete(mirrorUrl(id), { ignoreSearch: true }),
+    // [{ id, u }]: u = updatedAt de la copia
+    list: async () => (await (await caches.open(MIRROR)).keys()).filter((q) => q.url.includes('/__copia/rides/')).map((q) => {
+      const url = new URL(q.url);
+      return { id: decodeURIComponent(url.pathname.split('/').pop().replace(/\.json$/, '')), u: Number(url.searchParams.get('u')) || 0 };
+    }),
+    get: async (id) => { const res = await (await caches.open(MIRROR)).match(mirrorUrl(id), { ignoreSearch: true }); return res ? res.json() : null; },
     putDraft: async (d) => (await caches.open(MIRROR)).put(DRAFT_URL, new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json' } })),
     getDraft: async () => { const res = await (await caches.open(MIRROR)).match(DRAFT_URL); return res ? res.json() : null; },
     removeDraft: async () => (await caches.open(MIRROR)).delete(DRAFT_URL),
@@ -36,7 +47,12 @@ export function useMirror(api) {
 }
 
 const mirrorPut = (ride) => { try { mirror()?.put(ride).catch(() => {}); } catch { /* sin copia */ } };
-const mirrorRemove = (id) => { try { mirror()?.remove(id).catch(() => {}); } catch { /* sin copia */ } };
+const mirrorRemove = (id) => {
+  writeDeleted([...readDeleted().filter((x) => x !== id), id]);
+  try {
+    mirror()?.remove(id).then(() => writeDeleted(readDeleted().filter((x) => x !== id))).catch(() => {});
+  } catch { /* sin copia */ }
+};
 
 /**
  * Compara la base con la copia espejo: restaura en la base los rides que solo están en la copia
@@ -45,21 +61,35 @@ const mirrorRemove = (id) => { try { mirror()?.remove(id).catch(() => {}); } cat
 export async function syncMirror() {
   const m = mirror();
   if (!m || !cache) return 0;
-  let ids;
-  try { ids = new Set(await m.ids()); } catch { return 0; }
+  let list;
+  try {
+    list = m.list ? await m.list() : (await m.ids()).map((id) => ({ id, u: 0 }));
+  } catch {
+    return 0;
+  }
+  const deleted = new Set(readDeleted());
+  const inMirror = new Map(list.map((x) => [x.id, x.u]));
   const back = [];
-  for (const id of ids) {
-    if (cache.has(id)) continue;
+  for (const { id, u } of list) {
+    if (deleted.has(id)) { // se borró y la copia no alcanzó a quitarse: se quita ahora
+      try { await m.remove(id); deleted.delete(id); } catch { /* otra vez será */ }
+      continue;
+    }
+    const here = cache.get(id);
+    if (here && (here.updatedAt || 0) >= u) continue;
     try {
       const r = await m.get(id);
-      if (r && typeof r.id === 'string' && Array.isArray(r.points)) back.push(r);
+      if (r && typeof r.id === 'string' && Array.isArray(r.points) && (!here || (r.updatedAt || 0) > (here.updatedAt || 0))) back.push(r);
     } catch { /* copia ilegible: se ignora */ }
   }
+  writeDeleted([...deleted]);
   if (back.length) {
     for (const r of back) cache.set(r.id, r);
     try { await backend.putMany(back); } catch (err) { onError(err); }
   }
-  for (const r of cache.values()) if (!ids.has(r.id)) mirrorPut(r);
+  for (const r of cache.values()) {
+    if (!inMirror.has(r.id) || inMirror.get(r.id) < (r.updatedAt || 0)) mirrorPut(r);
+  }
   return back.length;
 }
 const MAX_RIDES = 60;           // solo en el modo localStorage
@@ -250,9 +280,12 @@ export function getRide(id) {
 }
 
 export function saveRide(ride) {
+  ride.updatedAt = Math.max(Date.now(), (ride.updatedAt || 0) + 1);
+  const del = readDeleted();
+  if (del.includes(ride.id)) writeDeleted(del.filter((x) => x !== ride.id));
+  mirrorPut(ride);
   if (cache) {
     cache.set(ride.id, ride);
-    mirrorPut(ride);
     const p = backend.put(ride).then(() => { unstashRide(ride.id); return true; }, (err) => { onError(err); return false; });
     writes.set(ride.id, p);
     return true;
@@ -314,7 +347,9 @@ export function saveDraft(draft) {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
     return true;
   } catch {
-    // sin espacio en localStorage: el ride en curso sigue protegido en la copia espejo
+    // sin espacio en localStorage: se quita el borrador viejo (si no, al abrir ganaría el viejo)
+    // y el ride en curso sigue protegido en la copia espejo
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* nada */ }
     lastDraftMirror = d.savedAt;
     try { mirror()?.putDraft?.(d).catch(() => {}); return !!mirror(); } catch { return false; }
   }

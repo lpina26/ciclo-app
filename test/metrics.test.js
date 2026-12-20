@@ -210,3 +210,15 @@ test('hueco largo sin GPS: si seguiste pedaleando, la distancia cuenta; si no, e
   assert.ok(Math.abs(m2.distanceM - 2000) < 30, `distancia ${m2.distanceM}`);
   assert.ok(m2.pausedMs >= 600000);
 });
+
+test('la pausa no se pierde si el primer punto al reanudar es impreciso', async () => {
+  const { computeMetrics } = await import('../src/metrics.js');
+  const pts = [];
+  for (let i = 0; i < 20; i++) pts.push({ lat: -33.42, lon: -70.6 + i * 0.0001, t: i * 2000, acc: 5 });
+  // 4 min de pausa; al reanudar el primer punto llega impreciso con la marca de pausa
+  pts.push({ lat: -33.42, lon: -70.598, t: 19 * 2000 + 240000, acc: 60, seg: true });
+  pts.push({ lat: -33.4215, lon: -70.598, t: 19 * 2000 + 242000, acc: 5 });
+  const m = computeMetrics(pts);
+  assert.ok(m.pausedMs >= 240000, 'la pausa cuenta como pausa');
+  assert.ok(m.movingMs < 60000, 'la pausa no suma tiempo en movimiento');
+});

@@ -1,7 +1,6 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Premios por logros. Funciones puras: se recalculan desde los rides, en orden cronológico,
 // y cada premio queda asociado al ride en que se ganó.
-import { extraTotals } from './complete.js';
 import { weekStart } from './progress.js';
 
 const WEEK_MS = 7 * 24 * 3600000;
@@ -52,7 +51,7 @@ export function earnedAwards(rides, { best5k } = {}) {
   const weeks = new Set();
   list.forEach((r, i) => {
     const m = r.metrics || {};
-    const km = ((m.distanceM || 0) + (extraTotals(r)?.distanceM || 0)) / 1000;
+    const km = (m.distanceM || 0) / 1000;
     totalKm += km;
     give('first', r);
     for (const a of AWARDS) {
@@ -90,8 +89,8 @@ export function newAwards(ride, rides, opts) {
 /** Próximos premios de cada escalera con su avance (0–1), para motivar. */
 export function nextAwards(rides, earned) {
   const have = new Set(earned.map((e) => e.id));
-  const totalKm = rides.reduce((a, r) => a + ((r.metrics?.distanceM || 0) + (extraTotals(r)?.distanceM || 0)) / 1000, 0);
-  const bestKm = Math.max(0, ...rides.map((r) => ((r.metrics?.distanceM || 0) + (extraTotals(r)?.distanceM || 0)) / 1000));
+  const totalKm = rides.reduce((a, r) => a + (r.metrics?.distanceM || 0) / 1000, 0);
+  const bestKm = Math.max(0, ...rides.map((r) => (r.metrics?.distanceM || 0) / 1000));
   const bestClimb = Math.max(0, ...rides.map((r) => r.metrics?.climbM || 0));
   const now = { 'ride-km': bestKm, climb: bestClimb, 'total-km': totalKm, rides: rides.length };
   const out = [];

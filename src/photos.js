@@ -1,5 +1,6 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Fotos del ride: se leen en el navegador, se guardan como miniatura en IndexedDB y no salen del teléfono.
+import { idbRunner } from './idb.js';
 import { parse } from '../vendor/exifr.mjs';
 import { nearestIndex, nearestIndexByTime } from './flyover.js';
 
@@ -8,32 +9,7 @@ const STORE = 'photos';
 const MAX_EDGE = 1600;            // px del lado mayor: nítida en el video 1080p
 const TIME_WINDOW_MS = 5 * 60000; // margen alrededor del ride para ubicar por hora
 
-let dbPromise = null;
-function db() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-        store.createIndex('rideId', 'rideId');
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-  return dbPromise;
-}
-
-async function run(mode, fn) {
-  const d = await db();
-  return new Promise((resolve, reject) => {
-    const tx = d.transaction(STORE, mode);
-    const result = fn(tx.objectStore(STORE));
-    tx.oncomplete = () => resolve(result?.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
-}
+const run = idbRunner(DB_NAME, STORE, (d) => { d.createObjectStore(STORE, { keyPath: 'id' }).createIndex('rideId', 'rideId'); });
 
 export function listPhotos(rideId) {
   return run('readonly', (s) => s.index('rideId').getAll(rideId)).then((rows) => rows.sort((a, b) => a.t - b.t));
@@ -239,4 +215,21 @@ export async function addClip(ride, points, file, { now = Date.now() } = {}) {
   } catch {
     return { ok: false, reason: 'no hay espacio o el formato no es compatible' };
   }
+}
+
+/** Ids de ride distintos que tienen fotos (para reubicar las que quedaron como "live-…"). */
+export async function photoRideIds() {
+  let ids = [];
+  await run('readonly', (s) => {
+    ids = [];
+    const req = s.index('rideId').openKeyCursor(null, 'nextunique');
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      ids.push(c.key);
+      c.continue();
+    };
+    return null;
+  });
+  return ids;
 }

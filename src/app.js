@@ -1,7 +1,7 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Punto de entrada: conecta la interfaz con grabación, métricas, mapa y almacenamiento.
 window.__rodadaReady = true; // el diagnóstico de index.html avisa si esto nunca llega
-import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG } from './metrics.js';
+import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG, GAP_RIDE_KMH } from './metrics.js';
 import { elevationPath } from './profile.js';
 import { splitsFor, detectClimbs } from './analysis.js';
 import { LEVELS } from './workshop.js';
@@ -23,13 +23,13 @@ import { mergeRides, mergeCandidates } from './merge.js';
 import { Cheer, effortMoment } from './cheer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
-import { addPhotos, addClip, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey } from './photos.js';
+import { addPhotos, addClip, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey, photoRideIds } from './photos.js';
 import { saveVideo, listVideos, deleteVideo, deleteRideVideos } from './videos.js';
 import { toGpx, parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseTcx, isTcx } from './tcx.js';
 import { Recorder } from './recorder.js';
-import { isMoving, shouldAutoPause, RESUME_KMH } from './motion.js';
+import { isMoving, shouldAutoPause } from './motion.js';
 import { rideReport, mmss } from './report.js';
 import { turnPoint } from './routeline.js';
 import { snapRide, displayPoints, displayRide, remapIndex, checkToken } from './snap.js';
@@ -269,6 +269,17 @@ const VOICE_KEY = 'ciclo:voice-name';
 function currentVoice() {
   if (!('speechSynthesis' in window)) return null;
   return pickVoice(speechSynthesis.getVoices(), localStorage.getItem(VOICE_KEY));
+}
+
+// iPhone solo deja hablar después de un toque en la pantalla. Tras una recuperación automática
+// (sin toque) se habilita la voz con el primer toque, sea cual sea.
+function unlockVoiceOnTouch() {
+  if (!('speechSynthesis' in window)) return;
+  const unlock = () => {
+    try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch { /* sin voz */ }
+    document.removeEventListener('pointerdown', unlock, true);
+  };
+  document.addEventListener('pointerdown', unlock, true);
 }
 
 function speak(text, { force = false } = {}) {
@@ -644,16 +655,21 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Llamada con cada punto nuevo: resuelve el hueco de la pantalla apagada.
-function resolveHidden(point) {
+function resolveHidden(point, { force = false } = {}) {
   if (!hidden || !hidden.back) return;
-  if (point.acc != null && point.acc > 30) return; // espera un punto preciso para decidir
+  if (!force && point.acc != null && point.acc > 30) return; // espera un punto preciso para decidir
   const gap = hidden;
   hidden = null;
   const offMin = Math.round((gap.back - gap.at) / 60000);
   const what = gap.closed ? 'Rodada estuvo cerrada' : 'La pantalla estuvo apagada';
-  if (!gap.last || !(point.t > gap.last.t)) return;
+  if (!gap.last || !(point.t > gap.last.t)) {
+    activeMs = gap.activeMs; // sin un punto nuevo no hay cómo saber si avanzaste: no se suma
+    activeSince = performance.now();
+    return;
+  }
   const kmh = (haversine(gap.last, point) / ((point.t - gap.last.t) / 1000)) * 3.6;
-  if (kmh >= RESUME_KMH) {
+  // mismo criterio que los km (metrics): solo a ritmo de pedaleo el hueco cuenta como entrenamiento
+  if (kmh >= GAP_RIDE_KMH) {
     delete point.seg; // al reanudar, el recorder marca corte de tramo: aquí el hueco sí cuenta
     point.gap = true; // seguiste pedaleando: distancia en línea recta y tiempo cuentan
     activeMs = gap.activeMs + (performance.now() - gap.at);
@@ -728,14 +744,16 @@ function startRide() {
     const old = pendingDraft;
     pendingDraft = null;
     hideRecover();
-    const saved = archiveDraft(old);
-    clearDraft();
+    // el ride anterior queda a salvo (copia inmediata + base + copia espejo) antes de empezar;
+    // el borrador lo reemplaza el del ride nuevo
+    const saved = archiveDraft(old)?.ride;
     if (saved) {
       renderRides();
       toast(`Guardé tu ride anterior sin terminar (${fmtKm(saved.metrics.distanceM)} km). Puedes completarlo desde el historial.`, 5000);
     }
   }
   if (recorder.state === 'idle') {
+    hidden = null;
     startedAt = Date.now();
     activeMs = 0;
     resetCoach();
@@ -762,6 +780,12 @@ function startRide() {
 
 function pauseRide({ silent = false } = {}) {
   if (recorder.state !== 'recording') return;
+  // volvió de pantalla apagada y aún no llegaba un punto preciso: se decide con el último que haya
+  if (hidden?.back) {
+    const lp = recorder.points[recorder.points.length - 1];
+    if (lp) resolveHidden(lp, { force: true });
+    hidden = null;
+  }
   commitActive();
   setAutoPaused(false);
   recorder.pause();
@@ -832,6 +856,7 @@ async function discardRide() {
   clearInterval(tickTimer);
   clearDraft();
   startedAt = 0;
+  hidden = null;
   activeMs = 0;
   setAutoPaused(false);
   setControls('idle');
@@ -848,7 +873,27 @@ function defaultName(date) {
   return `Ride ${d}, ${hh}`;
 }
 
+// Tiempo de entrenamiento: el grabado (sin pausas) más los tramos completados a mano.
+function trainTime(r) {
+  const m = r.metrics || {};
+  const xMoving = extraTotals(r)?.movingMs || 0;
+  return (Math.min(r.activeMs || Infinity, (m.movingMs || 0) - xMoving) || (m.movingMs || 0) - xMoving) + xMoving;
+}
+
+function retrySave(ride, n) {
+  setTimeout(() => {
+    if (!getRide(ride.id)) return; // el rider lo descartó
+    saveRide(getRide(ride.id));
+    rideSaved(ride.id).then((ok) => {
+      if (ok) { clearDraft(); toast('✓ Ride guardado en tu teléfono', 3500); }
+      else if (n < 6) retrySave(ride, n + 1);
+      else toast('Tu ride sigue a salvo como ride sin terminar: al volver a abrir Rodada podrás guardarlo.', 7000);
+    });
+  }, 3000 * n);
+}
+
 function stopRide() {
+  hidden = null; // el estado de pantalla apagada nunca pasa al ride siguiente
   stopFallDetection();
   liveSegs = null;
   commitActive();
@@ -899,7 +944,12 @@ function stopRide() {
         clearDraft();
         if (!recs.length) toast('✓ Ride guardado en tu teléfono', 3500);
       }
-      else toast(stashed ? 'Tu ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.' : 'No pude guardar el ride todavía: no cierres Rodada, lo reintento.', 6000);
+      else if (stashed) toast('Tu ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.', 6000);
+      else {
+        // el borrador sigue intacto; se reintenta hasta que la base lo confirme
+        toast('No pude guardar el ride todavía: no cierres Rodada, lo reintento.', 6000);
+        retrySave(ride, 1);
+      }
     });
     movePhotos(liveKey, ride.id).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
     const recs = celebrateRecords(ride);
@@ -960,6 +1010,7 @@ function recoverDraft({ auto = false } = {}) {
     const awayMs = Math.max(0, Date.now() - (d.savedAt || Date.now()));
     hidden = { at: performance.now() - awayMs, activeMs: d.activeMs || 0, last: d.points[d.points.length - 1], back: performance.now(), closed: true };
     toast(auto ? 'Recuperé tu ride y sigo grabando.' : 'Ride recuperado: sigo grabando.', 4500);
+    if (auto) unlockVoiceOnTouch();
     enterRest();
     speak('Ride recuperado. Sigo grabando.');
     return;
@@ -988,12 +1039,14 @@ function draftToRide(d) {
   };
 }
 
+// Devuelve { ride, stashed } o null si no se pudo guardar de ninguna forma.
 function archiveDraft(d) {
   if (!d || d.points.length < 2) return null;
   const ride = draftToRide(d);
-  if (!saveRide(ride)) return null;
+  const stashed = stashRide(ride);
+  if (!saveRide(ride) && !stashed) return null;
   movePhotos(liveRideKey(d.startedAt), ride.id).catch(() => {});
-  return ride;
+  return { ride, stashed };
 }
 
 // Guarda el borrador tal cual (hasta donde llegó el GPS) y abre el formulario para completar el resto.
@@ -1006,12 +1059,15 @@ function saveDraftAndComplete() {
     toast('El ride tenía muy pocos puntos para guardarlo');
     return;
   }
-  const ride = archiveDraft(d);
-  if (!ride) {
+  const res = archiveDraft(d);
+  if (!res) {
+    pendingDraft = d; // el borrador sigue: no se pierde nada
     toast('No se pudo guardar: el almacenamiento está lleno', 4500);
     return;
   }
-  clearDraft();
+  const { ride } = res;
+  if (res.stashed) clearDraft();
+  else rideSaved(ride.id).then((ok) => { if (ok) clearDraft(); });
   renderRides();
   openRide(ride.id);
   openComplete('end');
@@ -1295,8 +1351,14 @@ $('#merge-box').addEventListener('click', async (e) => {
   ride.metricsV = 2;
   const lost = droppedExtraM > 0 ? ` Se quitarán ${fmtKm(droppedExtraM)} km completados a mano que quedaban entre los dos.` : '';
   if (!confirm(`¿Unir los dos rides en uno de ${fmtKm(ride.metrics.distanceM)} km?${lost} No se puede deshacer.`)) return;
-  if (!saveRide(ride)) { toast('No se pudo unir los rides', 4000); return; }
+  if (!saveRide(ride) || !(await rideSaved(ride.id))) {
+    saveRide(a); // vuelve a como estaba: nada se une ni se borra
+    renderRides();
+    toast('No se pudo unir los rides; quedaron como estaban', 4000);
+    return;
+  }
   await movePhotos(removedId, ride.id).catch(() => 0);
+  await trashRide(b).catch(() => {}); // copia de la segunda parte en Descartados, por si acaso
   deleteRide(removedId);
   deleteRideVideos(removedId).catch(() => {});
   renderRides();
@@ -1375,7 +1437,7 @@ function renderRides() {
         <span class="ride-date"><b>${d.getDate()}</b><small>${mon}</small></span>
         <span class="ride-main">
           <span class="ride-name"></span>
-          <span class="ride-meta">${fmtKm(r.metrics.distanceM)} km · ${formatDuration(r.activeMs || r.metrics.movingMs)} · ${Math.round(r.metrics.climbM)} m subida</span>
+          <span class="ride-meta">${fmtKm(r.metrics.distanceM)} km · ${formatDuration(trainTime(r))} · ${Math.round(r.metrics.climbM)} m subida</span>
         </span>
         <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
       </button>`;
@@ -1666,7 +1728,14 @@ async function renderTrash() {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       const ride = await getTrashed(r.id).catch(() => null);
-      if (!ride || !saveRide(ride)) {
+      if (ride && getRide(ride.id)) {
+        // ya estaba en el historial (p. ej. doble toque): no se pisa la versión actual
+        await removeTrashed(r.id).catch(() => {});
+        renderTrash();
+        openRide(ride.id);
+        return;
+      }
+      if (!ride || !saveRide(ride) || !(await rideSaved(ride.id))) {
         btn.disabled = false;
         toast('No se pudo recuperar el ride', 4000);
         return;
@@ -2114,7 +2183,7 @@ const hasHr = (points) => {
   return n >= Math.max(10, points.length * 0.3);
 };
 const needsRpe = (r) => r.rpe == null && !hasHr(r.points);
-const rideLoad = (r) => sessionLoad((r.metrics?.movingMs || 0) + (extraTotals(r)?.movingMs || 0), rideRpe(r));
+const rideLoad = (r) => sessionLoad(r.metrics?.movingMs || 0, rideRpe(r)); // metrics ya incluye los tramos completados
 
 const rpeMeter = (n) => `<i class="rpe-meter" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<b class="${i < n ? 'on' : ''}"></b>`).join('')}</i>`;
 
@@ -3488,7 +3557,7 @@ const SOURCE_LABEL = { gps: 'En ruta', hora: 'Por hora' };
 async function renderPhotos(rideId) {
   photoUrls.forEach((u) => URL.revokeObjectURL(u));
   photoUrls = [];
-  const rows = await listPhotos(rideId);
+  const rows = await listPhotos(rideId).catch(() => []); // si la base de fotos falla, el ride igual se muestra
   if (rideId !== openId) return;
   els.detailPhotos.innerHTML = '';
   const ride = getRide(rideId);
@@ -4123,33 +4192,61 @@ function thinPoints(points, minGapMs = 2000) {
 }
 
 async function importFile(file) {
+  let points;
   try {
     const all = await readRideFile(file);
     if (all.length < 2) throw new Error('sin puntos');
-    const points = thinPoints(all);
-    const metrics = computeMetrics(points);
-    const t0 = points.find((p) => p.t)?.t ?? Date.now();
-    const ride = {
-      id: newRideId(),
-      name: file.name.replace(/\.(gpx|tcx|fit)$/i, '') || 'Ride importado',
-      startedAt: t0,
-      endedAt: points.at(-1).t ?? t0,
-      activeMs: metrics.movingMs,
-      metrics,
-      points,
-      source: 'imported',
-    };
-    if (!saveRide(ride)) throw new Error('almacenamiento lleno');
+    points = thinPoints(all);
+  } catch {
+    toast('Ese archivo no tiene un recorrido válido (GPX, TCX o FIT con GPS)', 4500);
+    return;
+  }
+  const metrics = rideMetrics({ points }, { weightKg });
+  const t0 = points.find((p) => p.t)?.t ?? Date.now();
+  const t1 = points.at(-1).t ?? t0;
+  // ¿ya hay un ride en ese mismo horario?
+  const overlap = (r) => {
+    const a0 = r.startedAt;
+    const a1 = r.endedAt || r.points?.at(-1)?.t || a0;
+    const inter = Math.min(a1, t1) - Math.max(a0, t0);
+    return inter > 0 && inter / Math.max(1, Math.min(a1 - a0, t1 - t0)) > 0.5;
+  };
+  const same = listRides().find(overlap);
+  if (same) {
+    const dKm = Math.abs((same.metrics?.distanceM || 0) - metrics.distanceM) / 1000;
+    if (dKm < 0.3) {
+      openRide(same.id);
+      toast('Ese ride ya está en tu historial', 4000);
+      return;
+    }
+    if (!confirm(`Ya tienes un ride en ese horario (${fmtKm(same.metrics?.distanceM || 0)} km). ¿Reemplazarlo por el del archivo (${fmtKm(metrics.distanceM)} km)? El actual queda en Descartados 30 días.`)) return;
+    try { await trashRide(same); } catch { toast('No se pudo reemplazar: el actual no cupo en Descartados', 4500); return; }
+    deleteRide(same.id);
+  }
+  const ride = {
+    id: newRideId(),
+    name: file.name.replace(/\.(gpx|tcx|fit)$/i, '') || 'Ride importado',
+    startedAt: t0,
+    endedAt: t1,
+    activeMs: metrics.movingMs,
+    metrics,
+    metricsV: 2,
+    points,
+    source: 'imported',
+  };
+  stashRide(ride);
+  if (!saveRide(ride)) { toast('No se pudo guardar: el almacenamiento está lleno', 4500); return; }
+  if (same) movePhotos(same.id, ride.id).catch(() => {});
+  rideSaved(ride.id).then((ok) => { if (!ok) toast('El ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.', 6000); });
+  try {
     renderRides();
     openRide(ride.id);
-    toast('Ride importado');
+    toast(`Ride importado: ${fmtKm(metrics.distanceM)} km`);
     if (needsRpe(ride)) openRpeDialog(ride.id);
     else celebrateAwards(ride);
     celebrateChallenges(ride);
     bikeAlerts(ride);
-  } catch {
-    toast('Ese archivo no tiene un recorrido válido (GPX, TCX o FIT con GPS)', 4500);
-  }
+  } catch { /* el ride ya quedó guardado; solo falló una celebración */ }
 }
 
 // --- eventos ----------------------------------------------------------------
@@ -4249,6 +4346,14 @@ setStatus('idle', 'Listo');
 if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
 onStoreError(() => toast('No se pudo guardar en el teléfono. Cierra Rodada y vuelve a abrirla; si sigue, revisa el espacio disponible.', 5000));
 await initStore();
+// fotos tomadas en un ride que quedaron sin mover a su ride (falló el traspaso): se reubican
+photoRideIds().then((keys) => {
+  for (const k of keys) {
+    if (!String(k).startsWith('live-')) continue;
+    const ride = listRides().find((r) => `live-${r.startedAt}` === k);
+    if (ride) movePhotos(k, ride.id).catch(() => {});
+  }
+}).catch(() => {});
 // copia espejo: si la base perdió rides, vuelven desde la copia; si no, se completa la copia
 syncMirror().then((n) => {
   if (!n) return;
@@ -4264,7 +4369,8 @@ navigator.storage?.persist?.().then((ok) => { storageProtected = ok === true; re
 setTimeout(maybeRemindBackup, 3000);
 // Descartados: se borra lo que cumplió 30 días (con sus fotos) y se muestra el resto
 purgeTrash()
-  .then((ids) => ids.forEach((id) => deleteRidePhotos(id).catch(() => {})))
+  // las fotos solo se borran si ese ride no está en el historial (pudo recuperarse o restaurarse)
+  .then((ids) => ids.filter((id) => !getRide(id)).forEach((id) => deleteRidePhotos(id).catch(() => {})))
   .catch(() => {})
   .finally(renderTrash);
 // primera vez con premios: los de rides que ya existían no se celebran como nuevos
@@ -4287,7 +4393,15 @@ for (const r of listRides()) {
 renderRides();
 renderStreetsInfo();
 // el ride en curso: de localStorage o, si no está ahí, de la copia espejo
-if (!pendingDraft?.points?.length && recorder.state === 'idle') pendingDraft = await loadDraftMirror();
+if (recorder.state === 'idle') {
+  const fromMirror = await loadDraftMirror();
+  if (fromMirror && (fromMirror.savedAt || 0) > (pendingDraft?.savedAt || 0)) pendingDraft = fromMirror;
+  // un borrador cuyo ride ya está guardado no se retoma (evita duplicarlo)
+  if (pendingDraft && listRides().some((r) => r.startedAt === pendingDraft.startedAt)) {
+    pendingDraft = null;
+    clearDraft();
+  }
+}
 if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
 else showRecover();
 renderWeather();
