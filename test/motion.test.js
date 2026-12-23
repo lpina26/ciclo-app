@@ -71,3 +71,34 @@ test('con puntos llegando 8 s sin avance, sí se pausa', () => {
 test('sin ningún punto del tramo todavía, no se pausa', () => {
   assert.equal(shouldAutoPause({ lastMoveAt: 5000, lastPointAt: 0 }), false);
 });
+
+test('subida lenta (5 km/h) con GPS malo (±30 m) cuenta como avance: no se pausa sola', () => {
+  const pts = track(5, 40, { acc: 30 });
+  assert.equal(isMoving(pts.at(-1), pts), true);
+});
+
+test('paso muy lento (2 km/h) con el mínimo del deporte (1,8 km/h) cuenta como avance', () => {
+  const pts = track(2, 40, { acc: 15 });
+  assert.equal(isMoving(pts.at(-1), pts, { minKmh: 1.8 }), true);
+});
+
+test('detenido 20 s tras avanzar despacio ya no cuenta como avance', () => {
+  const mov = track(5, 30, { acc: 30 });
+  const last = mov.at(-1);
+  const quietos = Array.from({ length: 20 }, (_, i) => ({ ...last, t: last.t + (i + 1) * 1000 }));
+  const pts = [...mov, ...quietos];
+  assert.equal(isMoving(pts.at(-1), pts), false);
+});
+
+test('a 25 km/h, detenido 8 s ya no cuenta como avance (la ventana larga no retrasa la pausa)', () => {
+  const mov = track(25, 30, { acc: 10 });
+  const last = mov.at(-1);
+  const quietos = Array.from({ length: 8 }, (_, i) => ({ ...last, t: last.t + (i + 1) * 1000 }));
+  const pts = [...mov, ...quietos];
+  assert.equal(isMoving(pts.at(-1), pts), false);
+});
+
+test('detenido con GPS malo (±30 m, salto de 8 m) no cuenta como avance', () => {
+  const pts = track(0, 40, { acc: 30, jitterM: 4 });
+  assert.equal(isMoving(pts.at(-1), pts), false);
+});

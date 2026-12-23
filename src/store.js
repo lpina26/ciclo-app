@@ -46,11 +46,27 @@ export function useMirror(api) {
   mirrorApi = api;
 }
 
-const mirrorPut = (ride) => { try { mirror()?.put(ride).catch(() => {}); } catch { /* sin copia */ } };
+// las copias de un mismo ride se escriben una tras otra: así nunca quedan dos versiones
+const mirrorQueue = new Map();
+const mirrorPut = (ride) => {
+  try {
+    const m = mirror();
+    if (!m) return;
+    const prev = mirrorQueue.get(ride.id) || Promise.resolve();
+    const next = prev.then(() => m.put(ride)).catch(() => {});
+    mirrorQueue.set(ride.id, next);
+    next.finally(() => { if (mirrorQueue.get(ride.id) === next) mirrorQueue.delete(ride.id); });
+  } catch { /* sin copia */ }
+};
 const mirrorRemove = (id) => {
   writeDeleted([...readDeleted().filter((x) => x !== id), id]);
   try {
-    mirror()?.remove(id).then(() => writeDeleted(readDeleted().filter((x) => x !== id))).catch(() => {});
+    const m = mirror();
+    if (!m) return;
+    const prev = mirrorQueue.get(id) || Promise.resolve();
+    const next = prev.then(() => m.remove(id)).then(() => writeDeleted(readDeleted().filter((x) => x !== id))).catch(() => {});
+    mirrorQueue.set(id, next);
+    next.finally(() => { if (mirrorQueue.get(id) === next) mirrorQueue.delete(id); });
   } catch { /* sin copia */ }
 };
 
@@ -172,18 +188,24 @@ export async function initStore({ using, retries = 3 } = {}) {
     }
     const map = new Map(all.map((r) => [r.id, r]));
     // rides que quedaron sin confirmar (la app se cerró o la base falló al guardarlos)
+    // Si la base no deja escribirlos (sin espacio, conexión perdida), igual se muestran y se
+    // conservan en su copia aparte: se reintenta al volver a abrir. Nunca se descarta lo ya leído.
     const pend = readUnsaved().filter((r) => !map.has(r.id));
+    for (const r of pend) map.set(r.id, r);
+    let pendOk = true;
     if (pend.length) {
-      await b.putMany(pend);
-      for (const r of pend) map.set(r.id, r);
+      try { await b.putMany(pend); } catch { pendOk = false; }
     }
-    try { localStorage.removeItem(UNSAVED_KEY); } catch { /* nada */ }
+    if (pendOk) { try { localStorage.removeItem(UNSAVED_KEY); } catch { /* nada */ } }
     const legacy = read();
     if (legacy.length) {
       const nuevos = legacy.filter((r) => !map.has(r.id));
-      if (nuevos.length) await b.putMany(nuevos);
       for (const r of nuevos) map.set(r.id, r);
-      try { localStorage.removeItem(KEY); } catch { /* nada */ }
+      let legacyOk = true;
+      if (nuevos.length) {
+        try { await b.putMany(nuevos); } catch { legacyOk = false; }
+      }
+      if (legacyOk) { try { localStorage.removeItem(KEY); } catch { /* nada */ } }
     }
     cache = map;
     backend = b;

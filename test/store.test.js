@@ -168,6 +168,25 @@ test('si la base falla al guardar, el ride no se pierde: se recupera al volver a
   store.resetStore();
 });
 
+test('al abrir, si la base no deja escribir lo pendiente, el historial igual aparece completo', async () => {
+  // queda un ride terminado sin confirmar y la base se llenó: no se puede escribir
+  const r = { ...ride('pendiente', 5000), points: [{ lat: 0, lon: 0, t: 1 }] };
+  store.stashRide(r);
+  const llena = memBackend([ride('antiguo', 1000)]);
+  llena.putMany = async () => { throw new DOMException('QuotaExceededError', 'QuotaExceededError'); };
+  assert.equal(await store.initStore({ using: llena }), 'idb');
+  assert.equal(store.storeUnavailable(), false);
+  assert.deepEqual(store.listRides().map((x) => x.id), ['pendiente', 'antiguo']);
+  // la copia aparte se conserva para reintentar al volver a abrir
+  assert.ok(mem.get('ciclo:unsaved').includes('pendiente'));
+  store.resetStore();
+  const sana = memBackend([ride('antiguo', 1000)]);
+  await store.initStore({ using: sana });
+  assert.ok(sana.m.has('pendiente'));
+  assert.equal(mem.get('ciclo:unsaved'), undefined);
+  store.resetStore();
+});
+
 function memMirror() {
   const m = new Map();
   return { m, put: async (r) => { m.set(r.id, JSON.parse(JSON.stringify(r))); }, remove: async (id) => { m.delete(id); }, ids: async () => [...m.keys()], get: async (id) => m.get(id) ?? null };

@@ -746,7 +746,10 @@ function startRide() {
     hideRecover();
     // el ride anterior queda a salvo (copia inmediata + base + copia espejo) antes de empezar;
     // el borrador lo reemplaza el del ride nuevo
-    const saved = archiveDraft(old)?.ride;
+    const archived = archiveDraft(old);
+    const saved = archived?.ride;
+    // si no cupo en la copia inmediata, se reintenta hasta que la base confirme (sin tocar el borrador nuevo)
+    if (saved && !archived.stashed) rideSaved(saved.id).then((ok) => { if (!ok) retrySave(saved, 1, { keepDraft: true }); });
     if (saved) {
       renderRides();
       toast(`Guardé tu ride anterior sin terminar (${fmtKm(saved.metrics.distanceM)} km). Puedes completarlo desde el historial.`, 5000);
@@ -880,13 +883,14 @@ function trainTime(r) {
   return (Math.min(r.activeMs || Infinity, (m.movingMs || 0) - xMoving) || (m.movingMs || 0) - xMoving) + xMoving;
 }
 
-function retrySave(ride, n) {
+function retrySave(ride, n, opts = {}) {
   setTimeout(() => {
     if (!getRide(ride.id)) return; // el rider lo descartó
     saveRide(getRide(ride.id));
     rideSaved(ride.id).then((ok) => {
-      if (ok) { clearDraft(); toast('✓ Ride guardado en tu teléfono', 3500); }
-      else if (n < 6) retrySave(ride, n + 1);
+      if (ok) { if (!opts.keepDraft) clearDraft(); toast('✓ Ride guardado en tu teléfono', 3500); }
+      else if (n < 6) retrySave(ride, n + 1, opts);
+      else if (opts.keepDraft) toast('Tu ride anterior quedó en la copia del teléfono, pero la base no lo confirma. Descarga un respaldo apenas termines.', 8000);
       else toast('Tu ride sigue a salvo como ride sin terminar: al volver a abrir Rodada podrás guardarlo.', 7000);
     });
   }, 3000 * n);
@@ -937,6 +941,7 @@ function stopRide() {
   // El borrador se borra solo cuando el ride está a salvo: copia inmediata aparte o, si no
   // cabe, cuando la base del teléfono confirma. Así un corte en el guardado nunca lo pierde.
   const stashed = stashRide(ride);
+  let recs = [];
   if (saveRide(ride)) {
     if (stashed) clearDraft();
     rideSaved(ride.id).then((ok) => {
@@ -952,13 +957,11 @@ function stopRide() {
       }
     });
     movePhotos(liveKey, ride.id).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
-    const recs = celebrateRecords(ride);
+    try { recs = celebrateRecords(ride); } catch { recs = []; }
     if (!recs.length) toast('Guardando tu ride…');
     renderRides();
     openRide(ride.id);
-    if (needsRpe(ride)) openRpeDialog(ride.id);
-    else celebrateAwards(ride);
-    celebrateChallenges(ride);
+    celebrateAfterRpe(ride);
     bikeAlerts(ride);
     if (streetsAuto() && mapboxToken()) setTimeout(() => snapRideById(ride.id, { quiet: true }), 2500);
     setTimeout(maybeRemindBackup, 7000); // después de las celebraciones y el aviso de "Ride guardado"
@@ -2274,6 +2277,22 @@ function openRpeDialog(rideId) {
 function closeRpeDialog() {
   $('#rpe-dialog').hidden = true;
   rpeEditing = null;
+  // las medallas que esperaban a la calificación se muestran ahora, una sola vez
+  const id = rpePendingCelebration;
+  rpePendingCelebration = null;
+  const ride = id && getRide(id);
+  if (ride) { celebrateAwards(ride); celebrateChallenges(ride); }
+}
+let rpePendingCelebration = null;
+// Tras guardar o importar: primero la calificación de esfuerzo (si falta) y después las medallas.
+function celebrateAfterRpe(ride) {
+  if (needsRpe(ride)) {
+    rpePendingCelebration = ride.id;
+    openRpeDialog(ride.id);
+    return;
+  }
+  celebrateAwards(ride);
+  celebrateChallenges(ride);
 }
 function saveRpe(value) {
   const ride = getRide(rpeEditing.id);
@@ -2578,6 +2597,7 @@ function celebrateAwards(ride) {
   const fresh = newAwards(ride, rides, { best5k });
   if (!fresh.length) return [];
   const known = new Set(ride.awards || []);
+  for (const r of rides) if (r.id !== ride.id) for (const id of r.awards || []) known.add(id);
   const unseen = fresh.filter((a) => !known.has(a.id));
   ride.awards = fresh.map((a) => a.id);
   saveRide(ride);
@@ -3854,7 +3874,7 @@ async function startVideo() {
   const format = document.querySelector('input[name="studio-format"]:checked')?.value || 'vertical';
   const rideId = studio.ride.id;
   const saved = (await listVideos(rideId).catch(() => [])).find((v) => v.format === format);
-  if (saved && !confirm('Ya tienes este video guardado para este ride. ¿Quieres abrir el guardado en vez de crear otro?')) {
+  if (saved && confirm('Ya tienes este video guardado para este ride. ¿Quieres abrir el guardado en vez de crear otro?')) {
     closeStudio();
     openSavedVideo(saved);
     return;
@@ -4004,7 +4024,8 @@ function openRide(id) {
   els.detailName.textContent = ride.name;
   els.detailStats.innerHTML = rows.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
   const prof = elevationPath(ride.points, 400, 90);
-  const profHtml = prof
+  // sin altitud real (archivo sin datos de altura) no se dibuja un perfil plano que parece roto
+  const profHtml = prof && prof.maxE - prof.minE >= 2
     ? `<div class="pf-head"><span>Altitud</span><span>${Math.round(prof.minE)} a ${Math.round(prof.maxE)} m</span></div>
        <svg class="profile" viewBox="0 0 400 90" preserveAspectRatio="none" role="img" aria-label="Perfil de altitud del recorrido">
          <defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4ff3c" stop-opacity=".45"/><stop offset="1" stop-color="#d4ff3c" stop-opacity="0"/></linearGradient></defs>
@@ -4241,10 +4262,10 @@ async function importFile(file) {
   try {
     renderRides();
     openRide(ride.id);
-    toast(`Ride importado: ${fmtKm(metrics.distanceM)} km`);
-    if (needsRpe(ride)) openRpeDialog(ride.id);
-    else celebrateAwards(ride);
-    celebrateChallenges(ride);
+    let recs = [];
+    try { recs = celebrateRecords(ride); } catch { recs = []; }
+    if (!recs.length) toast(`Ride importado: ${fmtKm(metrics.distanceM)} km`);
+    celebrateAfterRpe(ride);
     bikeAlerts(ride);
   } catch { /* el ride ya quedó guardado; solo falló una celebración */ }
 }
@@ -4355,7 +4376,7 @@ photoRideIds().then((keys) => {
   }
 }).catch(() => {});
 // copia espejo: si la base perdió rides, vuelven desde la copia; si no, se completa la copia
-syncMirror().then((n) => {
+const mirrorSynced = syncMirror().then((n) => {
   if (!n) return;
   renderRides();
   toast(n === 1 ? 'Recuperé 1 ride desde la copia de seguridad del teléfono.' : `Recuperé ${n} rides desde la copia de seguridad del teléfono.`, 6000);
@@ -4394,6 +4415,8 @@ renderRides();
 renderStreetsInfo();
 // el ride en curso: de localStorage o, si no está ahí, de la copia espejo
 if (recorder.state === 'idle') {
+  // primero la copia espejo: un ride que solo estaba ahí cuenta como guardado y no se duplica
+  await Promise.race([mirrorSynced, new Promise((res) => setTimeout(res, 3000))]);
   const fromMirror = await loadDraftMirror();
   if (fromMirror && (fromMirror.savedAt || 0) > (pendingDraft?.savedAt || 0)) pendingDraft = fromMirror;
   // un borrador cuyo ride ya está guardado no se retoma (evita duplicarlo)

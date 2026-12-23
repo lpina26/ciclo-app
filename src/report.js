@@ -175,7 +175,8 @@ export function rideReport(ride, rides = []) {
   const wins = windows(pts, tl);
 
   // 1. Ruta repetida: va primero y con más detalle
-  const similar = similarRides(ride, rides);
+  // solo pasadas anteriores: un ride no se compara con los que hiciste después
+  const similar = similarRides(ride, rides.filter((r) => r.startedAt < ride.startedAt));
   const route = compareRoute(ride, similar);
   if (route) {
     const lost = [...route.sections].sort((a, b) => b.deltaS - a.deltaS)[0];
