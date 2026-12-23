@@ -1023,7 +1023,7 @@
     html, body { overscroll-behavior: none; }
     button, .cta, .ghost { touch-action: manipulation; }
     /* grabando, los avisos salen arriba para no tapar Pausar ni Finalizar */
-    #toast { bottom: auto; top: calc(78px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -12px); }
+    #toast { bottom: auto; width: max-content; top: calc(78px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -12px); }
     #toast.on { transform: translate(-50%, 0); }
 
     @media (min-width: 900px) {

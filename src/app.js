@@ -897,6 +897,7 @@ function retrySave(ride, n, opts = {}) {
 }
 
 function stopRide() {
+  $('#sp-close').click(); // el reporte del último tramo no queda encima de la ficha
   hidden = null; // el estado de pantalla apagada nunca pasa al ride siguiente
   stopFallDetection();
   liveSegs = null;
