@@ -143,13 +143,14 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
   const accepted = [];   // puntos que cuentan como avance, en orden
   const segs = [];       // tramos en movimiento: índice del punto final, distancia y tiempo
 
+  let backs = 0;            // puntos seguidos con hora anterior a la del último aceptado
   let pendingSeg = false;   // pausa marcada en un punto impreciso: pasa al siguiente punto válido
   for (const raw of points) {
     if (raw.acc != null && raw.acc > MAX_ACCURACY_M) {
       if (raw.seg) pendingSeg = true;
       continue;
     }
-    const p = pendingSeg && !raw.seg ? { ...raw, seg: true } : raw;
+    const p = pendingSeg && !raw.seg && !raw.gap ? { ...raw, seg: true } : raw;
     pendingSeg = false;
 
     if (!first) first = p;
@@ -190,6 +191,21 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
       if (p.ele != null) ref = p.ele;
       continue;
     }
+
+    // Una hora errada adelantada (o el reloj atrasado) dejaba todo lo que sigue "en el pasado" y los km pegados:
+    // si se repite, el errado era el anterior y se sigue desde aquí.
+    if (p.t < prev.t) {
+      backs += 1;
+      if (backs < MAX_CONSECUTIVE_REJECTS) continue;
+      backs = 0;
+      rejects = 0;
+      prev = p;
+      lastGoodT = p.t;
+      result.pointsUsed += 1;
+      accepted.push(p);
+      continue;
+    }
+    backs = 0;
 
     const step = haversine(prev, p);
     // Con mala precisión, el movimiento menor al error del GPS es ruido, no avance.

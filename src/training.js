@@ -80,12 +80,34 @@ export function spokenDuration(ms) {
   return part(ss, 'segundo', 'segundos');
 }
 
+// Un hueco del GPS contado en línea recta puede cruzar varios límites de tramo de un salto: sin puntos en
+// medio salían tramos de "0 km en 0 segundos". Se agrega un punto estimado justo en cada límite.
+function fillBoundaries(points, unitM) {
+  const cum = trainingCum(points);
+  const out = [];
+  points.forEach((p, i) => {
+    const hop = i ? cum[i] - cum[i - 1] : 0;
+    if (hop > 200) {
+      const a = points[i - 1];
+      let cut = false;
+      for (let d = (Math.floor(cum[i - 1] / unitM) + 1) * unitM; d < cum[i]; d += unitM) {
+        const f = (d - cum[i - 1]) / hop;
+        out.push({ lat: a.lat + (p.lat - a.lat) * f, lon: a.lon + (p.lon - a.lon) * f, ele: a.ele != null && p.ele != null ? a.ele + (p.ele - a.ele) * f : null, acc: null, t: a.t + (p.t - a.t) * f, gap: true });
+        cut = true;
+      }
+      out.push(cut ? { ...p, gap: true } : p);
+    } else out.push(p);
+  });
+  return out;
+}
+
 /**
  * Tramos de 5 km (o unitM): tiempo, tiempo en movimiento, km/h, kcal activas, subida y pulso.
  * El último tramo incompleto aparece si mide al menos 300 m (marcado como parcial).
  */
-export function splitReport(points, { unitM = SPLIT_M, weightKg, hrMax } = {}) {
-  if (!points || points.length < 2) return [];
+export function splitReport(raw, { unitM = SPLIT_M, weightKg, hrMax } = {}) {
+  if (!raw || raw.length < 2) return [];
+  const points = fillBoundaries(raw, unitM);
   const cum = trainingCum(points);
   const total = cum[cum.length - 1];
   const out = [];
@@ -93,7 +115,7 @@ export function splitReport(points, { unitM = SPLIT_M, weightKg, hrMax } = {}) {
   for (let k = 0; k * unitM < total; k++) {
     const b = Math.min(total, (k + 1) * unitM);
     let i1 = i0;
-    while (i1 < points.length - 1 && cum[i1] < b) i1++;
+    while (i1 < points.length - 1 && cum[i1] < b - 0.5) i1++;
     const distM = cum[i1] - cum[i0];
     const partial = b < (k + 1) * unitM - 1;
     if (partial && distM < 300) break;

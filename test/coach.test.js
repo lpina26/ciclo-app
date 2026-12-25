@@ -149,3 +149,21 @@ test('caídas: golpe + quietud avisa; si se mueve, no', () => {
   assert.match(msg, /posible caída.*openstreetmap\.org\/\?mlat=-33\.45000&mlon=-70\.66000/);
   assert.ok(smsLink('+56 9 1234 5678', 'hola').startsWith('sms:+56912345678?&body=hola'));
 });
+
+test('un hueco largo en línea recta se reparte entre los tramos: nunca "0 km en 0 segundos"', async () => {
+  const { splitReport: sr } = await import('../src/training.js');
+  const pts = [];
+  let x = 0;
+  let t = 0;
+  const add = (n) => { for (let i = 0; i < n; i++) { t += 1000; x += 4.5; pts.push({ lat: -33.42 + x / 111195, lon: -70.63, ele: 540, acc: 8, t }); } };
+  add(1480);                                    // 6,66 km
+  t += 40 * 60000; x += 11000;                  // el teléfono detuvo la app 40 min
+  add(1); pts.at(-1).gap = true;
+  add(400);
+  const full = sr(pts).filter((s) => !s.partial);
+  assert.equal(full.length, 3);
+  for (const s of full) {
+    assert.ok(Math.abs(s.distM - 5000) < 30, `tramo ${s.n}: ${s.distM} m`);
+    assert.ok(s.movingMs > 15 * 60000 && s.avgKmh > 14 && s.avgKmh < 18, `tramo ${s.n}: ${s.avgKmh} km/h`);
+  }
+});

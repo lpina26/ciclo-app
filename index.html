@@ -1409,7 +1409,7 @@
           <ul id="trash-list"></ul>
         </div>
         <div id="workshop" class="workshop"></div>
-        <p class="legal">Rodada <span id="app-version">v46</span> · © 2026 L. Pina · Todos los derechos reservados</p>
+        <p class="legal">Rodada <span id="app-version">v47</span> · © 2026 L. Pina · Todos los derechos reservados</p>
       </div>
     </div>
   </section>
@@ -1694,7 +1694,7 @@
       const hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.register("sw.js").then((reg) => {
         // al volver a la app (estaba en segundo plano), revisa si hay versión nueva
-        document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) reg?.update().catch(() => {}); });
       });
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (!hadController) return; // primera instalación: nada que recargar

@@ -468,7 +468,7 @@ function checkAutoPause() {
 let draftWarned = false;
 function persistDraft() {
   if (!startedAt || !recorder.points.length) return;
-  const ok = saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal, state: recorder.state });
+  const ok = saveDraft({ startedAt, activeMs: Math.round(currentActiveMs()), points: recorder.points, goal, state: recorder.state, diag });
   // si no se puede guardar el borrador, el ride se pierde al cerrar la página: avisar una vez
   if (!ok && !draftWarned) {
     draftWarned = true;
@@ -476,15 +476,35 @@ function persistDraft() {
   }
 }
 
+// Caja negra: qué pasó con el GPS y con la pantalla durante el ride (sin ubicaciones). Se guarda con el ride
+// para saber la causa exacta si algo falla en la calle.
+let diag = [];
+function note(what) {
+  const last = diag[diag.length - 1];
+  if (last && last.what === what) { last.n += 1; last.to = Date.now(); return; }
+  diag.push({ at: Date.now(), what: String(what).slice(0, 160), n: 1 });
+  if (diag.length > 80) diag.splice(1, 1);
+}
+// Cada parte de la pantalla va por separado: si una falla, las demás (y la grabación) siguen.
+function part(name, fn) {
+  try { return fn(); } catch (err) {
+    console.warn(`Falló ${name}:`, err);
+    note(`falla ${name}: ${err?.message || err}`);
+    return undefined;
+  }
+}
+
 const recorder = new Recorder({
   onPoint(point, all) {
+    if (gpsLost) gpsBack();
+    part('detención', () => noticeStop(true));
     // pulso del pulsómetro Bluetooth, si hay una lectura reciente
     if (liveHr && performance.now() - liveHr.at < 5000) point.hr = liveHr.bpm;
-    resolveHidden(point);
+    part('hueco', () => resolveHidden(point));
     lastPointAt = performance.now();
     if (startedAt) {
-      liveSegmentsFeed(point);
-      feedFallSpeed(all);
+      part('segmentos', () => liveSegmentsFeed(point));
+      part('caídas', () => feedFallSpeed(all));
     }
     if (isMoving(point, all)) {
       lastMoveAt = performance.now();
@@ -496,38 +516,112 @@ const recorder = new Recorder({
     } else if (!lastMoveAt) {
       lastMoveAt = performance.now();
     }
-    mapView.setHere(point);
-    if (all.length === 1) mapView.followHere(point);
+    if (!restOn && !document.hidden) part('mapa', () => {
+      mapView.setHere(point);
+      if (all.length === 1) mapView.followHere(point);
+    });
     const now = performance.now();
     if (now - lastRender > 1000) {
       lastRender = now;
       renderLive(all);
     }
     els.accuracy.textContent = point.acc != null ? `±${Math.round(point.acc)} m` : '—';
-    if (!autoPaused) setStatus('ok', 'GPS activo');
+    // con mala precisión los km esperan un punto mejor (y entonces suman lo recorrido): que se sepa
+    if (!autoPaused) setStatus(point.acc > 30 ? 'wait' : 'ok', point.acc > 30 ? `Señal débil ±${Math.round(point.acc)} m` : 'GPS activo');
   },
-  onError(msg) {
+  onError(msg, code) {
+    note(`error GPS ${code ?? ''}`);
     setStatus('error', 'Sin GPS');
-    toast(msg, 4500);
+    if (!gpsLost) toast(msg, 4500);
   },
   onDraft: persistDraft,
+  onFault: (err) => note(`falla: ${err?.message || err}`),
 });
+
+// ---------- Vigilante del GPS ----------
+// Si el iPhone deja de enviar la ubicación, se vuelve a pedir sola y el rider se entera: nunca más
+// "GPS activo" con los km pegados. Al volver la señal, el tramo sin datos se suma en línea recta.
+const GPS_LOST_MS = 15000;
+let gpsLost = false;
+function gpsBack() {
+  gpsLost = false;
+  note('GPS volvió');
+  document.body.classList.remove('gpslost');
+  if (restOn) updateRestClock();
+  if (voiceOn) speak('GPS recuperado. Sigo grabando.');
+}
+function watchGps() {
+  if (recorder.state !== 'recording' || document.hidden) return;
+  const again = recorder.watchdog({ steady: autoPaused });
+  if (again) note('GPS en silencio: se pidió de nuevo');
+  const s = Math.floor(recorder.silentMs() / 1000);
+  // Detenido en un semáforo, el iPhone puede cortar el GPS porque te cree quieto. Se pide de nuevo en
+  // silencio cada 12 s, para que al pedalear el ride se reanude solo; no se alarma al rider.
+  if (s * 1000 < GPS_LOST_MS || (autoPaused && s < 90)) return;
+  if (!gpsLost) {
+    gpsLost = true;
+    document.body.classList.add('gpslost');
+    if (recorder.points.length) {
+      navigator.vibrate?.([200, 100, 200]);
+      speak('Se cortó el GPS. Lo estoy recuperando.');
+    }
+    persistDraft();
+  }
+  setStatus('error', `Sin GPS ${s} s`);
+  if (restOn) $('#rest-state').textContent = `Sin GPS hace ${s} s · recuperando`;
+}
+// Si la pantalla se congela, este pulso llega tarde: queda anotado cuánto duró y si la app estaba a la vista.
+let beatAt = Date.now();
+let beatShown = !document.hidden;
+let beatActive = 0;
+// El teléfono detuvo la app sin avisar (no hubo "pantalla apagada"): se trata igual que una salida.
+// Lo nota el pulso o el primer punto que llegue, lo que ocurra antes. `fresh`: ya hay un punto nuevo en la lista.
+function noticeStop(fresh = false) {
+  if (recorder.state !== 'recording' || hidden || Date.now() - beatAt < 21000) return false;
+  hidden = { at: beatAt, activeMs: beatActive, last: recorder.points[recorder.points.length - (fresh ? 2 : 1)] || null };
+  lastMoveAt = performance.now();
+  returnFromStop();
+  keepAwake(true);
+  return true;
+}
+setInterval(() => {
+  const now = Date.now();
+  const late = now - beatAt - 1000;
+  if (noticeStop()) recorder.rearm();
+  if (late > 4000 && recorder.state !== 'idle') note(`pantalla sin responder ${Math.round(late / 1000)} s (${beatShown && !document.hidden ? 'a la vista' : 'oculta'}, ${recorder.points.length} puntos)`);
+  beatAt = now;
+  beatShown = !document.hidden;
+  beatActive = currentActiveMs();
+  part('vigilante', watchGps);
+}, 1000);
+// al volver a la app se pide el GPS de nuevo, sin esperar a notar que está mudo
+window.addEventListener('pageshow', (e) => { if (e.persisted) recorder.rearm(); });
+
+// Antes de iOS 18.4, en una app abierta desde el ícono, el iPhone acepta el pedido de "pantalla encendida"
+// pero la apaga igual (WebKit 254545). Ahí no se promete nada: se pide el Bloqueo automático en "Nunca".
+const wakeUnreliable = (() => {
+  const m = /(?:iPhone|iPad).*? OS (\d+)_(\d+)/.exec(navigator.userAgent);
+  const icon = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  return !!m && icon && (Number(m[1]) < 18 || (Number(m[1]) === 18 && Number(m[2]) < 4));
+})();
 
 // La pantalla se mantiene encendida mientras se graba; el navegador la suelta sola al bloquearse.
 async function keepAwake(on) {
   try {
     if (on && !wakeLock && 'wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; if (restOn) updateRestHint(); });
+      note(`pantalla encendida: concedida${wakeUnreliable ? ' (iOS antiguo, no es confiable)' : ''}`);
+      wakeLock.addEventListener('release', () => { note('pantalla encendida: soltada'); wakeLock = null; if (restOn) updateRestHint(); });
       if (restOn) updateRestHint();
     } else if (!on && wakeLock) {
       await wakeLock.release();
       wakeLock = null;
     }
   } catch {
+    note('pantalla encendida: negada');
     wakeLock = null; // sin soporte o sin permiso: la grabación sigue igual
   }
-  if (on && !wakeLock && !awakeWarned) {
+  if (on && (!wakeLock || wakeUnreliable) && !awakeWarned) {
     awakeWarned = true;
     // después de los avisos de inicio, para no taparlos
     setTimeout(() => toast('Tu teléfono puede apagar la pantalla solo. Para no cortar el GPS, pon el bloqueo automático en "Nunca" durante el ride y usa Bloquear para el bolsillo.', 7000), 5000);
@@ -568,12 +662,17 @@ function exitRest() {
   if (!restOn) return;
   restOn = false;
   $('#rest').hidden = true;
+  part('mapa', () => {
+    mapView.setHere(recorder.points[recorder.points.length - 1]);
+    drawLiveTrack(recorder.points, { force: true });
+  });
   clearInterval(restTimer);
   lastTouch = performance.now();
 }
 
 function updateRestClock() {
   $('#rest-clock').textContent = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  if (gpsLost && recorder.state === 'recording') return; // manda el aviso de "Sin GPS"
   $('#rest-state').textContent = document.body.classList.contains('autopaused') ? 'Pausa automática' : recorder.state === 'paused' ? 'En pausa' : 'Entrenando';
 }
 
@@ -586,7 +685,7 @@ function resetKnob(animate = false) {
 }
 function updateRestHint() {
   const hint = $('#rest-hint');
-  const off = !wakeLock;
+  const off = !wakeLock || wakeUnreliable;
   hint.classList.toggle('warn', off);
   hint.textContent = off
     ? 'Tu teléfono podría apagar la pantalla: pon Bloqueo automático en "Nunca" (Ajustes → Pantalla y brillo)'
@@ -634,25 +733,41 @@ setInterval(() => {
 // ---------- Pantalla apagada o app en segundo plano ----------
 // El navegador deja de entregar el GPS. Al volver, el primer punto decide qué pasó en el hueco:
 // si avanzaste a ritmo de pedaleo, se suma en línea recta como entrenamiento; si no, cuenta como pausa.
-let hidden = null;   // { at: performance.now(), activeMs, last: último punto }
+// Se mide con la hora del teléfono (Date.now): el otro reloj puede detenerse mientras el iPhone duerme,
+// y un corte de horas parecía de segundos.
+let hidden = null;   // { at: Date.now(), activeMs, last: último punto, back }
+let stoppedMs = 0;   // total que Rodada estuvo detenida por el teléfono en este ride
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     if (recorder.state === 'recording' && !hidden) {
-      hidden = { at: performance.now(), activeMs: currentActiveMs(), last: recorder.points[recorder.points.length - 1] || null };
+      hidden = { at: Date.now(), activeMs: currentActiveMs(), last: recorder.points[recorder.points.length - 1] || null };
+      note('salió de la app');
       persistDraft();
     }
     return;
   }
   if (recorder.state === 'recording') {
+    recorder.rearm(); // iPhone suele dejar mudo el pedido anterior al salir de la app
+    note('volvió a la app');
     keepAwake(true);
     if (capturing) capturing = false; // vuelve de la cámara de Rodada: sin bloquear
     else enterRest();
     lastMoveAt = performance.now(); // la pausa automática espera al primer punto nuevo
-    if (hidden && performance.now() - hidden.at > 20000) hidden.back = performance.now();
+    if (hidden && Date.now() - hidden.at > 20000) returnFromStop();
     else hidden = null;
   }
 });
+
+// La app estuvo detenida: el reloj y los km quedan donde estaban y el primer punto preciso decide el hueco.
+function returnFromStop() {
+  hidden.back = Date.now();
+  beatAt = hidden.back; // este corte ya está contado
+  const ms = hidden.back - hidden.at;
+  stoppedMs += ms;
+  note(`detenida ${Math.round(ms / 1000)} s`);
+  if (ms >= 60000) speak(`Atención: el teléfono detuvo Rodada ${spokenDuration(ms)}. Ya estoy grabando de nuevo.`);
+}
 
 // Llamada con cada punto nuevo: resuelve el hueco de la pantalla apagada.
 function resolveHidden(point, { force = false } = {}) {
@@ -672,7 +787,7 @@ function resolveHidden(point, { force = false } = {}) {
   if (kmh >= GAP_RIDE_KMH) {
     delete point.seg; // al reanudar, el recorder marca corte de tramo: aquí el hueco sí cuenta
     point.gap = true; // seguiste pedaleando: distancia en línea recta y tiempo cuentan
-    activeMs = gap.activeMs + (performance.now() - gap.at);
+    activeMs = gap.activeMs + Math.max(0, point.t - gap.at);
     activeSince = performance.now();
     setAutoPaused(false);
     toast(`${what} ${offMin || 1} min. Se sumó ese tramo en línea recta; con la pantalla encendida y Bloquear se graba la ruta exacta.`, 6000);
@@ -681,7 +796,9 @@ function resolveHidden(point, { force = false } = {}) {
     activeMs = gap.activeMs;
     activeSince = performance.now();
     setAutoPaused(false);
-    toast(`${what} ${offMin || 1} min y no avanzaste: ese tiempo no cuenta.`, 5000);
+    toast(offMin >= 3
+      ? `${what} ${offMin} min y no pude ver por dónde fuiste. Al guardar puedes completar lo que falte.`
+      : `${what} ${offMin || 1} min y no avanzaste: ese tiempo no cuenta.`, 7000);
   }
 }
 
@@ -689,6 +806,20 @@ function resolveHidden(point, { force = false } = {}) {
 window.addEventListener('pagehide', () => {
   if (recorder.state !== 'idle') persistDraft();
 });
+
+// El trazado completo se rehace en el mapa con cada llamada, y crece con el ride. Con la pantalla bloqueada
+// nadie lo ve, así que no se dibuja; a la vista se rehace cada pocos segundos, no con cada punto.
+let trackAt = -Infinity;
+function drawLiveTrack(points, { force = false } = {}) {
+  const live = recorder.state === 'recording' && points.length > 2;
+  const now = performance.now();
+  if (live && !force) {
+    if (restOn || document.hidden) return;
+    if (now - trackAt < Math.min(10000, 2000 + points.length)) return;
+  }
+  trackAt = now;
+  mapView.setTrack(points);
+}
 
 function renderLive(points) {
   const m = computeMetrics(points, { weightKg });
@@ -701,10 +832,6 @@ function renderLive(points) {
   els.pace.textContent = fmtPace(m.paceMinPerKm);
   els.alt.textContent = m.currentEle != null ? Math.round(m.currentEle).toLocaleString('es-CL') : '—';
   if (hrm) renderLiveHr();
-  mapView.setTrack(points);
-  renderCoach(m, points);
-  if (startedAt && points.length) maybeCheer(points, m);
-  renderWindChip(points);
   if (restOn) {
     $('#rest-km').textContent = fmtKm(m.distanceM);
     $('#rest-speed').textContent = fmtNum(m.currentKmh);
@@ -712,6 +839,11 @@ function renderLive(points) {
     const next = SPLIT_M - (m.distanceM % SPLIT_M);
     $('#rest-next').textContent = startedAt ? `Próximo reporte en ${fmtNum(next / 1000)} km` : '';
   }
+  // primero los números; después lo demás, cada parte por separado
+  part('trazado', () => drawLiveTrack(points));
+  part('entrenador', () => renderCoach(m, points));
+  part('ánimo', () => { if (startedAt && points.length) maybeCheer(points, m); });
+  part('viento', () => renderWindChip(points));
 }
 
 function updateClock() {
@@ -725,6 +857,7 @@ function updateClock() {
 }
 
 function setControls(state) {
+  if (state !== 'recording' && gpsLost) { gpsLost = false; document.body.classList.remove('gpslost'); }
   // Iniciar se ve en reposo y en pausa (ahí dice Continuar)
   els.start.hidden = state === 'recording';
   els.pause.hidden = state !== 'recording';
@@ -757,8 +890,10 @@ function startRide() {
   }
   if (recorder.state === 'idle') {
     hidden = null;
+    stoppedMs = 0;
     startedAt = Date.now();
     activeMs = 0;
+    diag = [];
     resetCoach();
     snapshotWeather();
     renderLive([]);
@@ -822,7 +957,7 @@ function openFinish() {
   renderFinishRpe(recorder.points);
   $('#finish-goal').textContent = r ? `${fmtGoal(goal)}. ${r.text.split('. ').slice(0, 2).join('. ')}` : '';
   const dead = Math.max(0, Date.now() - startedAt - trainMs);
-  $('#finish-note').textContent = dead >= 60000 ? `Pausas y detenciones (${clockText(dead)}) no cuentan en tu tiempo ni en tu promedio.` : '';
+  $('#finish-note').textContent = stoppedMs >= 180000 ? `El teléfono detuvo Rodada ${clockText(stoppedMs)}: puede faltar recorrido. Guarda el ride y usa "Completar recorrido" en su ficha.` : dead >= 60000 ? `Pausas y detenciones (${clockText(dead)}) no cuentan en tu tiempo ni en tu promedio.` : '';
   const discard = $('#finish-discard');
   delete discard.dataset.armed;
   discard.textContent = 'Descartar entrenamiento';
@@ -928,6 +1063,7 @@ function stopRide() {
     points,
     source: 'recorded',
     goal,
+    ...(diag.length ? { diag: diag.slice() } : {}),
     ...(rideWeather ? { weather: rideWeather } : {}),
     ...(finishRpe?.touched ? { rpe: finishRpe.value, rpeBy: 'rider' } : {}),
   };
@@ -1002,6 +1138,8 @@ function recoverDraft({ auto = false } = {}) {
   setTimeout(refreshLivePhotos, 0);
   startedAt = d.startedAt;
   activeMs = d.activeMs || 0;
+  diag = Array.isArray(d.diag) ? d.diag : [];
+  note('ride retomado');
   recorder.restore(d.points);
   if (d.goal) goal = d.goal;
   resetCoach(d.points);
@@ -1012,7 +1150,8 @@ function recoverDraft({ auto = false } = {}) {
     // estabas grabando cuando se cerró: se retoma de inmediato
     startRide();
     const awayMs = Math.max(0, Date.now() - (d.savedAt || Date.now()));
-    hidden = { at: performance.now() - awayMs, activeMs: d.activeMs || 0, last: d.points[d.points.length - 1], back: performance.now(), closed: true };
+    hidden = { at: Date.now() - awayMs, activeMs: d.activeMs || 0, last: d.points[d.points.length - 1], back: Date.now(), closed: true };
+    stoppedMs += awayMs;
     toast(auto ? 'Recuperé tu ride y sigo grabando.' : 'Ride recuperado: sigo grabando.', 4500);
     if (auto) unlockVoiceOnTouch();
     enterRest();
@@ -1039,6 +1178,7 @@ function draftToRide(d) {
     points: d.points,
     source: 'recorded',
     goal: d.goal || { type: 'none' },
+    ...(d.diag?.length ? { diag: d.diag } : {}),
     interrupted: true,
   };
 }
