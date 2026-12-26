@@ -2,7 +2,7 @@
 // Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
 // Los rides viven en IndexedDB (store.js); aquí sólo se guardan archivos.
 
-const SHELL_CACHE = 'ciclo-shell-v47';
+const SHELL_CACHE = 'ciclo-shell-v48';
 const TILE_CACHE = 'ciclo-tiles-v1';
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
@@ -106,6 +106,24 @@ async function tileFirst(req) {
 // no se guarda ni se usa si hay una copia buena.
 const isEmpty = (res) => res.headers.get('content-length') === '0';
 
+// Con señal mala la red acepta el pedido y no contesta: la app quedaba en blanco aunque estuviera guardada
+// entera en el teléfono. Pasado este tiempo se abre la copia, y por un minuto todo sale de ella (así no se
+// mezclan archivos de dos versiones).
+const SLOW_MS = 2500;
+let slowUntil = 0;
+async function shell(req) {
+  const hit = await caches.match(req) || (req.mode === 'navigate' ? await caches.match('./index.html') : undefined);
+  if (!hit || isEmpty(hit)) return networkFirst(req);
+  if (Date.now() < slowUntil) return hit;
+  // se espera el archivo completo: también puede cortarse a la mitad
+  const net = networkFirst(req).then(async (res) => { await res.clone().arrayBuffer(); return res; }).catch(() => hit.clone());
+  const slow = new Promise((ok) => { setTimeout(ok, SLOW_MS); }).then(() => null);
+  const res = await Promise.race([net, slow]);
+  if (res) return res;
+  slowUntil = Date.now() + 60000;
+  return hit;
+}
+
 // App y CDN: red primero; si no hay conexión o llega vacío, la copia guardada.
 function networkFirst(req) {
   // no-cache: siempre pregunta al servidor si hay versión nueva (respuesta corta si no cambió).
@@ -115,9 +133,9 @@ function networkFirst(req) {
   return fresh
     .then((res) => {
       if (res.ok && isEmpty(res)) return caches.match(req).then((hit) => hit || res);
-      if (res.ok) {
+      if (res.ok && Date.now() >= slowUntil) {
         const copy = res.clone();
-        caches.open(SHELL_CACHE).then((c) => c.put(req, copy));
+        caches.open(SHELL_CACHE).then((c) => c.put(req, copy)).catch(() => {});
       }
       return res;
     })
@@ -133,6 +151,6 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin === self.location.origin || CDN_HOSTS.includes(url.hostname)) {
-    e.respondWith(networkFirst(req));
+    e.respondWith(shell(req));
   }
 });

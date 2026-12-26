@@ -1,7 +1,7 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Entrenamiento: reporte cada 5 km (tiempo, velocidad, calorías) y recomendaciones según el objetivo.
 // Funciones puras: se usan en vivo, en el detalle del ride y en el video.
-import { computeMetrics, haversine, MAX_ACCURACY_M, MIN_STEP_M, MAX_GAP_S, GAP_RIDE_KMH, MAX_PLAUSIBLE_KMH } from './metrics.js';
+import { computeMetrics, haversine, MAX_ACCURACY_M, MAX_GAP_ACCURACY_M, MIN_STEP_M, MAX_GAP_S, GAP_RIDE_KMH, MAX_PLAUSIBLE_KMH } from './metrics.js';
 import { rideEffort, intensityLevel } from './effort.js';
 
 // Distancia acumulada por punto, con los mismos filtros que los km de la pantalla (computeMetrics):
@@ -13,12 +13,12 @@ function trainingCum(points) {
   let prev = null;
   let pendingSeg = false;
   for (const p of points) {
-    if (p.acc != null && p.acc > MAX_ACCURACY_M) {
+    if (p.acc != null && p.acc > (p.gap ? MAX_GAP_ACCURACY_M : MAX_ACCURACY_M)) {
       if (p.seg) pendingSeg = true;
       cum.push(d);
       continue;
     }
-    const seg = p.seg || pendingSeg;
+    const seg = p.seg || (pendingSeg && !p.gap);
     pendingSeg = false;
     if (!prev || seg) {
       prev = p;

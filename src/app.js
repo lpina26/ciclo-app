@@ -1,7 +1,7 @@
 // Rodada © 2026 L. Pina. Todos los derechos reservados. Prohibida su copia o uso sin autorización (ver LICENSE).
 // Punto de entrada: conecta la interfaz con grabación, métricas, mapa y almacenamiento.
 window.__rodadaReady = true; // el diagnóstico de index.html avisa si esto nunca llega
-import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG, GAP_RIDE_KMH } from './metrics.js';
+import { computeMetrics, formatDuration, fmtPace, haversine, DEFAULT_WEIGHT_KG, GAP_RIDE_KMH, MAX_GAP_ACCURACY_M } from './metrics.js';
 import { elevationPath } from './profile.js';
 import { splitsFor, detectClimbs } from './analysis.js';
 import { LEVELS } from './workshop.js';
@@ -546,6 +546,7 @@ let gpsLost = false;
 function gpsBack() {
   gpsLost = false;
   note('GPS volvió');
+  if (autoPaused) setStatus('idle', 'Pausa automática'); // seguía diciendo "Sin GPS" hasta volver a moverte
   document.body.classList.remove('gpslost');
   if (restOn) updateRestClock();
   if (voiceOn) speak('GPS recuperado. Sigo grabando.');
@@ -555,6 +556,11 @@ function watchGps() {
   const again = recorder.watchdog({ steady: autoPaused });
   if (again) note('GPS en silencio: se pidió de nuevo');
   const s = Math.floor(recorder.silentMs() / 1000);
+  // recién de vuelta en la app: se le da un momento al GPS, sin tapar el aviso de que estuvo detenida
+  if (hidden?.back && Date.now() - hidden.back < GPS_LOST_MS) {
+    if (!gpsLost) setStatus('wait', 'Buscando señal GPS…');
+    return;
+  }
   // Detenido en un semáforo, el iPhone puede cortar el GPS porque te cree quieto. Se pide de nuevo en
   // silencio cada 12 s, para que al pedalear el ride se reanude solo; no se alarma al rider.
   if (s * 1000 < GPS_LOST_MS || (autoPaused && s < 90)) return;
@@ -608,11 +614,14 @@ const wakeUnreliable = (() => {
 // La pantalla se mantiene encendida mientras se graba; el navegador la suelta sola al bloquearse.
 async function keepAwake(on) {
   try {
+    if (on && waking) return; // ya hay un pedido en camino: dos a la vez dejaban uno sin soltar
     if (on && !wakeLock && 'wakeLock' in navigator) {
-      wakeLock = await navigator.wakeLock.request('screen');
+      waking = true;
+      try { wakeLock = await navigator.wakeLock.request('screen'); } finally { waking = false; }
       note(`pantalla encendida: concedida${wakeUnreliable ? ' (iOS antiguo, no es confiable)' : ''}`);
       wakeLock.addEventListener('release', () => { note('pantalla encendida: soltada'); wakeLock = null; if (restOn) updateRestHint(); });
       if (restOn) updateRestHint();
+      if (recorder.state !== 'recording') await wakeLock?.release(); // se pausó mientras se pedía
     } else if (!on && wakeLock) {
       await wakeLock.release();
       wakeLock = null;
@@ -628,6 +637,7 @@ async function keepAwake(on) {
   }
 }
 let awakeWarned = false;
+let waking = false;
 
 // ---------- Modo descanso: pantalla negra de bajo consumo con la grabación activa ----------
 // La pantalla no se apaga (el navegador seguiría sin GPS), pero casi todos los píxeles quedan negros.
@@ -736,6 +746,7 @@ setInterval(() => {
 // Se mide con la hora del teléfono (Date.now): el otro reloj puede detenerse mientras el iPhone duerme,
 // y un corte de horas parecía de segundos.
 let hidden = null;   // { at: Date.now(), activeMs, last: último punto, back }
+const SLOW_GAP_KMH = 4;
 let stoppedMs = 0;   // total que Rodada estuvo detenida por el teléfono en este ride
 
 document.addEventListener('visibilitychange', () => {
@@ -764,7 +775,8 @@ function returnFromStop() {
   hidden.back = Date.now();
   beatAt = hidden.back; // este corte ya está contado
   const ms = hidden.back - hidden.at;
-  stoppedMs += ms;
+  stoppedMs += ms - (hidden.counted || 0); // dos salidas sin un punto entre medio son un solo corte
+  hidden.counted = ms;
   note(`detenida ${Math.round(ms / 1000)} s`);
   if (ms >= 60000) speak(`Atención: el teléfono detuvo Rodada ${spokenDuration(ms)}. Ya estoy grabando de nuevo.`);
 }
@@ -773,21 +785,27 @@ function returnFromStop() {
 function resolveHidden(point, { force = false } = {}) {
   if (!hidden || !hidden.back) return;
   if (!force && point.acc != null && point.acc > 30) return; // espera un punto preciso para decidir
+  // al volver, el iPhone puede entregar primero una ubicación guardada de antes: se espera una actual
+  if (!force && point.t < hidden.back - 5000 && Date.now() - hidden.back < 20000) return;
   const gap = hidden;
   hidden = null;
   const offMin = Math.round((gap.back - gap.at) / 60000);
   const what = gap.closed ? 'Rodada estuvo cerrada' : 'La pantalla estuvo apagada';
-  if (!gap.last || !(point.t > gap.last.t)) {
+  if (!gap.last || !(point.t > gap.last.t) || point.acc > MAX_GAP_ACCURACY_M) {
     activeMs = gap.activeMs; // sin un punto nuevo no hay cómo saber si avanzaste: no se suma
     activeSince = performance.now();
     return;
   }
-  const kmh = (haversine(gap.last, point) / ((point.t - gap.last.t) / 1000)) * 3.6;
+  const gapM = haversine(gap.last, point);
+  const gapMs = point.t - gap.last.t;
+  const kmh = (gapM / (gapMs / 1000)) * 3.6;
+  // en una subida fuerte se pedalea a 5 o 6 km/h: un corte corto con avance real también es entrenamiento
+  const minKmh = gapMs <= 300000 && gapM >= 30 ? SLOW_GAP_KMH : GAP_RIDE_KMH;
   // mismo criterio que los km (metrics): solo a ritmo de pedaleo el hueco cuenta como entrenamiento
-  if (kmh >= GAP_RIDE_KMH) {
+  if (kmh >= minKmh) {
     delete point.seg; // al reanudar, el recorder marca corte de tramo: aquí el hueco sí cuenta
     point.gap = true; // seguiste pedaleando: distancia en línea recta y tiempo cuentan
-    activeMs = gap.activeMs + Math.max(0, point.t - gap.at);
+    activeMs = gap.activeMs + Math.max(0, Date.now() - gap.at);
     activeSince = performance.now();
     setAutoPaused(false);
     toast(`${what} ${offMin || 1} min. Se sumó ese tramo en línea recta; con la pantalla encendida y Bloquear se graba la ruta exacta.`, 6000);
@@ -899,7 +917,7 @@ function startRide() {
     renderLive([]);
     if (voiceOn && 'speechSynthesis' in window) speechSynthesis.getVoices();
   }
-  const resuming = recorder.points.length > 0;
+  const resuming = recorder.state === 'paused';
   if (!recorder.start()) return;
   activeSince = performance.now();
   lastMoveAt = performance.now();
@@ -1048,6 +1066,10 @@ function stopRide() {
   if (points.length < 2) {
     clearDraft();
     toast('Ride muy corto para guardar');
+    startedAt = 0;
+    activeMs = 0;
+    renderLive([]);
+    updateClock();
     return;
   }
   const metrics = computeMetrics(points, { weightKg });
@@ -1501,8 +1523,9 @@ $('#merge-box').addEventListener('click', async (e) => {
     toast('No se pudo unir los rides; quedaron como estaban', 4000);
     return;
   }
-  await movePhotos(removedId, ride.id).catch(() => 0);
-  await trashRide(b).catch(() => {}); // copia de la segunda parte en Descartados, por si acaso
+  const gone = removedId === a.id ? a : b;
+  await movePhotos(removedId, ride.id, photoMover(gone.points, ride.points)).catch(() => 0);
+  await trashRide(gone).catch(() => {}); // copia de la segunda parte en Descartados, por si acaso
   deleteRide(removedId);
   deleteRideVideos(removedId).catch(() => {});
   renderRides();
@@ -4344,13 +4367,24 @@ async function readRideFile(file) {
 
 // Los relojes graban un punto por segundo: se guarda uno cada 2 s para no llenar el almacenamiento.
 function thinPoints(points, minGapMs = 2000) {
-  if (points.length <= 5000) return points;
+  if (points.length <= 5000 || points.some((p) => p.t == null)) return points;
   const out = [points[0]];
   for (let i = 1; i < points.length - 1; i++) {
     if (points[i].t - out[out.length - 1].t >= minGapMs) out.push(points[i]);
   }
   out.push(points[points.length - 1]);
   return out;
+}
+
+// La foto guarda en qué punto del recorrido se tomó: al cambiar los puntos, se busca el de la misma hora.
+function photoMover(from, to) {
+  return (row) => {
+    const t = row.idx == null ? null : from?.[row.idx]?.t;
+    if (t == null) return row;
+    let best = 0;
+    for (let i = 1; i < to.length; i++) if (Math.abs(to[i].t - t) < Math.abs(to[best].t - t)) best = i;
+    return { ...row, idx: best };
+  };
 }
 
 async function importFile(file) {
@@ -4398,7 +4432,10 @@ async function importFile(file) {
   };
   stashRide(ride);
   if (!saveRide(ride)) { toast('No se pudo guardar: el almacenamiento está lleno', 4500); return; }
-  if (same) movePhotos(same.id, ride.id).catch(() => {});
+  if (same) {
+    movePhotos(same.id, ride.id, photoMover(same.points, points)).then((n) => { if (n && openId === ride.id) renderPhotos(ride.id); }).catch(() => {});
+    renderTrash();
+  }
   rideSaved(ride.id).then((ok) => { if (!ok) toast('El ride quedó a salvo y se terminará de guardar al volver a abrir Rodada.', 6000); });
   try {
     renderRides();
@@ -4507,6 +4544,7 @@ setControls('idle');
 setStatus('idle', 'Listo');
 if (document.body.dataset.nomap) setTimeout(() => toast('El mapa no cargó. Puedes grabar igual; revisa la conexión.', 6000), 600);
 onStoreError(() => toast('No se pudo guardar en el teléfono. Cierra Rodada y vuelve a abrirla; si sigue, revisa el espacio disponible.', 5000));
+const earlyDraft = loadDraftMirror(); // se lee antes de todo: un ride nuevo lo reemplazaría
 await initStore();
 // fotos tomadas en un ride que quedaron sin mover a su ride (falló el traspaso): se reubican
 photoRideIds().then((keys) => {
@@ -4538,13 +4576,13 @@ purgeTrash()
 // primera vez con premios: los de rides que ya existían no se celebran como nuevos
 if (!localStorage.getItem('ciclo:awards-init')) {
   markAwardsSeen();
-  localStorage.setItem('ciclo:awards-init', '1');
+  try { localStorage.setItem('ciclo:awards-init', '1'); } catch { /* sin espacio: la app abre igual */ }
 }
 // Rides guardados con un cálculo anterior: se recalculan una vez con el actual
 // (por ejemplo, la versión que no contaba los tramos con la pantalla apagada).
 const METRICS_V = 2;
 for (const r of listRides()) {
-  if ((r.metricsV || 1) >= METRICS_V || !(r.points?.length > 1)) continue;
+  if ((r.metrics && (r.metricsV || 1) >= METRICS_V) || !(r.points?.length > 1)) continue;
   try {
     r.metrics = rideMetrics(r, { weightKg });
     if (!(r.activeMs >= r.metrics.movingMs)) r.activeMs = Math.round(r.metrics.movingMs);
@@ -4552,7 +4590,7 @@ for (const r of listRides()) {
     saveRide(r);
   } catch { /* si falla, queda con sus km de antes */ }
 }
-renderRides();
+part('historial', renderRides); // un ride dañado no puede impedir que la app abra
 renderStreetsInfo();
 // el ride en curso: de localStorage o, si no está ahí, de la copia espejo
 if (recorder.state === 'idle') {
@@ -4566,7 +4604,18 @@ if (recorder.state === 'idle') {
     clearDraft();
   }
 }
-if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
+if (recorder.state !== 'idle') {
+  // se tocó Iniciar mientras la app abría: el ride que había quedado sin terminar pasa al historial
+  const d = await earlyDraft;
+  if (d && d.startedAt !== startedAt && !listRides().some((r) => r.startedAt === d.startedAt)) {
+    const res = archiveDraft(d);
+    if (res && !res.stashed) rideSaved(res.ride.id).then((ok) => { if (!ok) retrySave(res.ride, 1, { keepDraft: true }); });
+    if (res) {
+      renderRides();
+      toast(`Guardé tu ride anterior sin terminar (${fmtKm(res.ride.metrics.distanceM)} km). Puedes completarlo desde el historial.`, 5000);
+    }
+  }
+} else if (pendingDraft?.points?.length && Date.now() - (pendingDraft.savedAt || 0) < AUTO_RESUME_MS) recoverDraft({ auto: true });
 else showRecover();
 renderWeather();
 loadWeather();

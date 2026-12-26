@@ -212,3 +212,44 @@ test('si repite siempre la misma posición, también se vuelve a pedir', () => {
   for (let i = 0; i < 30; i++) { mono += 1000; watcher.ok({ ...fix(0), timestamp: 1_000_000 + i * 1000 }); if (r.watchdog()) asked += 1; }
   assert.ok(asked >= 1);
 });
+
+// ---------- Ubicación guardada de antes ----------
+test('al empezar, una ubicación guardada de otro lugar no suma km', async () => {
+  const { computeMetrics } = await import('../src/metrics.js');
+  const r = new Recorder({ clock: () => 0 });
+  const now = Date.now();
+  const far = { coords: { latitude: -33.5, longitude: -70.6, altitude: 500, accuracy: 10 }, timestamp: now - 1200000 };
+  r.start();
+  watcher.ok(far);
+  watcher.ok(far);
+  for (let i = 0; i < 9; i++) watcher.ok({ ...fix(i), timestamp: now - 9000 + i * 1000 });
+  assert.equal(r.points.length, 9);
+  assert.ok(computeMetrics(r.points).distanceM < 120);
+  r.pause();
+  r.start();
+  watcher.ok({ ...far, timestamp: now - 600000 });
+  assert.equal(r.points.length, 9, 'tampoco al reanudar');
+});
+
+test('si el GPS está vivo pero con la hora corrida, graba igual', () => {
+  const r = new Recorder({ clock: () => 0 });
+  r.start();
+  for (let i = 0; i < 30; i++) watcher.ok({ ...fix(i), timestamp: Date.now() - 600000 + i * 1000 });
+  assert.ok(r.points.length >= 26, `${r.points.length} puntos`);
+});
+
+test('en pausa automática, si el GPS tarda más de 12 s, algún intento le da tiempo', () => {
+  let mono = 0;
+  let got = null;
+  let armed = 0;
+  const r = new Recorder({ clock: () => mono });
+  r.start();
+  let w = watcher;
+  for (let s = 0; s < 120 && got == null; s++) {
+    mono += 1000;
+    r.watchdog({ steady: true });
+    if (watcher !== w) { w = watcher; armed = mono; }
+    if (mono - armed >= 18000) got = s;
+  }
+  assert.ok(got != null && got < 70, `respondió a los ${got} s`);
+});

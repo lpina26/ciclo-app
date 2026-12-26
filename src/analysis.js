@@ -30,7 +30,7 @@ export function splitsFor(points, unitM = 1000) {
     const dtS = Math.max(0, (p.t - points[i - 1].t) / 1000);
     const kmh = dtS > 0 ? (step / dtS) * 3.6 : 0;
     // detenido (semáforo, llegada a casa) o hueco largo sin avanzar: ese tiempo no cuenta en el ritmo del km
-    const stopped = p.seg || kmh < STOP_KMH || (dtS > MAX_GAP_S && kmh < GAP_RIDE_KMH);
+    const stopped = p.seg || kmh < STOP_KMH || (!p.gap && dtS > MAX_GAP_S && kmh < GAP_RIDE_KMH);
     d.push(d[i - 1] + step);
     t.push(t[i - 1] + (stopped ? 0 : dtS * 1000));
   }

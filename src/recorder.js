@@ -44,6 +44,7 @@ export class Recorder {
     this.newAt = this.fixAt;
     this.rearms = 0;
     this.old = null;
+    this.cached = null;
     this.#watch();
     return true;
   }
@@ -73,7 +74,8 @@ export class Recorder {
   watchdog({ steady = false } = {}) {
     if (this.state !== 'recording') return false;
     // en pausa automática no se espacia: si vuelves a pedalear, hay que notarlo enseguida
-    const wait = steady ? REARM_MS : Math.min(REARM_MS * 2 ** Math.min(this.rearms, 3), REARM_MAX_MS);
+    // (cada tercer intento espera más, por si el GPS necesita más de 12 s para responder)
+    const wait = steady ? (this.rearms % 3 === 2 ? 25000 : REARM_MS) : Math.min(REARM_MS * 2 ** Math.min(this.rearms, 3), REARM_MAX_MS);
     if (this.clock() - Math.max(this.newAt, this.armedAt) < wait) return false;
     this.rearms += 1;
     this.#watch();
@@ -106,6 +108,18 @@ export class Recorder {
     return raw + this.skew;
   }
 
+  // Al empezar o reanudar, el iPhone puede entregar primero una ubicación guardada de hace rato (de otro
+  // lugar), y el salto hasta la actual se sumaba como km. Se ignora hasta que llegue una actual; si la hora
+  // de las lecturas avanza, el GPS está vivo aunque el reloj difiera, y se acepta.
+  #isCached(pos) {
+    if (this.points.length && !this.newSegment) return false;
+    const age = Date.now() - pos.timestamp;
+    // de más de un día no hace daño: el salto queda como detención, no como km
+    if (!(age > 10000 && age < 86400000)) return false;
+    if (this.cached == null) this.cached = pos.timestamp;
+    return pos.timestamp - this.cached < 3000;
+  }
+
   pause() {
     if (this.state !== 'recording') return;
     this.state = 'paused';
@@ -135,6 +149,7 @@ export class Recorder {
     // una lectura sin coordenadas reales arruinaría todos los cálculos del ride
     if (!Number.isFinite(c?.latitude) || !Number.isFinite(c?.longitude)) return;
     const mono = this.clock();
+    if (this.#isCached(pos)) return;
     const t = this.#timeOf(pos, mono);
     if (t == null) return;
     this.fixAt = mono;

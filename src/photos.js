@@ -20,10 +20,10 @@ export function deletePhoto(id) {
 }
 
 /** Pasa las fotos de un ride a otro id (el ride en curso recibe su id definitivo al guardarse). */
-export async function movePhotos(fromId, toId) {
+export async function movePhotos(fromId, toId, change = (r) => r) {
   const rows = await listPhotos(fromId);
   if (!rows.length) return 0;
-  await run('readwrite', (s) => { for (const r of rows) s.put({ ...r, rideId: toId }); });
+  await run('readwrite', (s) => { for (const r of rows) s.put({ ...change(r), rideId: toId }); });
   return rows.length;
 }
 

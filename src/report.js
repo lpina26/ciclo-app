@@ -32,7 +32,7 @@ export function timeline(points) {
     const step = haversine(a, b);
     const dt = Math.max(0, (b.t - a.t) / 1000);
     const v = dt > 0 ? (step / dt) * 3.6 : 0;
-    const moving = !b.seg && v >= STOP_KMH && (dt <= MAX_DT_S || v >= GAP_RIDE_KMH);
+    const moving = !b.seg && v >= STOP_KMH && (b.gap || dt <= MAX_DT_S || v >= GAP_RIDE_KMH);
     d.push(d[i - 1] + step);
     mv.push(mv[i - 1] + (moving ? dt : 0));
     if (!moving && !b.seg && dt <= MAX_DT_S) {

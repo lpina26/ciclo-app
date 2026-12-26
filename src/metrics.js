@@ -5,6 +5,7 @@
 const EARTH_RADIUS_M = 6371000;
 
 export const MIN_STEP_M = 2;              // saltos menores son ruido de GPS
+export const MAX_GAP_ACCURACY_M = 100;    // el punto que cierra un hueco pedaleado puede ser algo impreciso
 export const MAX_ACCURACY_M = 30;         // puntos con peor precisión se descartan
 export const MAX_GAP_S = 300;             // un hueco mayor sin puntos se trata como pausa...
 export const GAP_RIDE_KMH = 8;            // ...salvo que entre ambos extremos hayas avanzado a ritmo de pedaleo
@@ -146,7 +147,8 @@ export function computeMetrics(points, { weightKg = DEFAULT_WEIGHT_KG } = {}) {
   let backs = 0;            // puntos seguidos con hora anterior a la del último aceptado
   let pendingSeg = false;   // pausa marcada en un punto impreciso: pasa al siguiente punto válido
   for (const raw of points) {
-    if (raw.acc != null && raw.acc > MAX_ACCURACY_M) {
+    // el punto que cierra un hueco pedaleado se acepta con señal débil: si no, se perdían esos km
+    if (raw.acc != null && raw.acc > (raw.gap ? MAX_GAP_ACCURACY_M : MAX_ACCURACY_M)) {
       if (raw.seg) pendingSeg = true;
       continue;
     }

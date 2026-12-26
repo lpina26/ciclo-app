@@ -222,3 +222,13 @@ test('la pausa no se pierde si el primer punto al reanudar es impreciso', async 
   assert.ok(m.pausedMs >= 240000, 'la pausa cuenta como pausa');
   assert.ok(m.movingMs < 60000, 'la pausa no suma tiempo en movimiento');
 });
+
+test('el hueco pedaleado que se cierra con señal débil no pierde sus km', () => {
+  const at = (x, t, more = {}) => ({ lat: -33.4 + x / 111195, lon: -70.6, ele: 500, acc: 6, t: 1_700_000_000_000 + t * 1000, ...more });
+  const pts = [];
+  for (let i = 0; i <= 300; i++) pts.push(at(i * 6, i));
+  const weak = computeMetrics([...pts, at(900 * 6, 900, { gap: true, acc: 40 })]).distanceM;
+  assert.ok(Math.abs(weak - 5400) < 60, `${weak} m`);
+  const wild = computeMetrics([...pts, at(900 * 6, 900, { gap: true, acc: 1500 })]).distanceM;
+  assert.ok(wild < 1900, 'una posición sin sentido sigue sin contar');
+});
