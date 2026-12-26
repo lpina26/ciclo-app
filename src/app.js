@@ -200,6 +200,7 @@ els.weight.addEventListener('change', () => {
 
 // ---------- Objetivo y reporte cada 5 km ----------
 let goal = getGoal();
+if (!GOALS[goal.type]) goal = { type: 'none' }; // una meta desconocida no puede impedir finalizar
 let voiceOn = getVoice();
 const CHEER_KEY = 'ciclo:cheer';
 let cheerOn = (() => { try { return localStorage.getItem(CHEER_KEY) !== 'off'; } catch { return true; } })();
@@ -3620,9 +3621,69 @@ function photoCaption(points, r) {
   return r.idx != null ? `${kind}Km ${fmtKm(kmAt(points, r.idx))} · ${hora}` : `${kind}Sin ubicar · ${hora}`;
 }
 
-$('#btn-photo').addEventListener('click', () => { capturing = true; });
-$('#btn-video').addEventListener('click', () => { capturing = true; });
-$('#rest-video').addEventListener('click', () => { capturing = true; $('#live-video-input').click(); });
+// La cámara se abre deslizando el botón hasta el final, igual que el desbloqueo: un roce o un toque no basta.
+// Si el teléfono no deja abrirla al soltar, el botón queda listo unos segundos y se abre con un toque.
+const CAM_ARMED_MS = 6000;
+for (const box of document.querySelectorAll('.cam-slide')) {
+  const knob = box.querySelector('.cam-knob');
+  const text = box.querySelector('.cam-text');
+  const input = $(`#${box.dataset.input}`);
+  const onMap = box.classList.contains('map-cam');
+  const dir = onMap ? -1 : 1; // en el mapa el botón está a la derecha: se desliza hacia la izquierda
+  let drag = null;
+  let armedAt = 0;
+  let timer = 0;
+  const reset = () => {
+    clearTimeout(timer);
+    armedAt = 0;
+    box.classList.remove('armed', 'open');
+    box.classList.add('back');
+    knob.style.transform = '';
+    text.textContent = text.dataset.text;
+  };
+  const open = () => { capturing = true; input.click(); };
+  const travel = () => (onMap ? 206 : box.clientWidth) - knob.offsetWidth - 6;
+  knob.addEventListener('pointerdown', (e) => {
+    if (armedAt || drag) return;
+    clearTimeout(timer);
+    drag = { id: e.pointerId, x0: e.clientX, max: travel() };
+    box.classList.remove('back');
+    box.classList.add('open');
+    try { knob.setPointerCapture(e.pointerId); } catch { /* algunos navegadores no la permiten */ }
+  });
+  const dist = (e) => Math.max(0, Math.min(drag.max, (e.clientX - drag.x0) * dir));
+  knob.addEventListener('pointermove', (e) => {
+    if (drag && e.pointerId === drag.id) knob.style.transform = `translateX(${dist(e) * dir}px)`;
+  });
+  knob.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { max } = drag;
+    const done = dist(e) >= max * 0.9;
+    drag = null;
+    clearTimeout(timer);
+    if (!done) {
+      // un toque corto: muestra cómo se usa y vuelve a su lugar
+      box.classList.add('back');
+      knob.style.transform = '';
+      timer = setTimeout(reset, 1800);
+      return;
+    }
+    armedAt = performance.now();
+    knob.style.transform = `translateX(${max * dir}px)`;
+    box.classList.add('armed');
+    text.textContent = 'Toca para abrir';
+    timer = setTimeout(reset, CAM_ARMED_MS);
+    if (navigator.userActivation && !navigator.userActivation.isActive) return; // no deja al soltar: falta el toque
+    open();
+  });
+  knob.addEventListener('pointercancel', () => { drag = null; if (!armedAt) reset(); });
+  knob.addEventListener('click', (e) => {
+    if (e.detail === 0) open(); // teclado o lector de pantalla
+    else if (armedAt && performance.now() - armedAt > 400) open();
+  });
+  for (const ev of ['change', 'cancel']) input.addEventListener(ev, () => { capturing = false; reset(); });
+  document.addEventListener('visibilitychange', reset);
+}
 $('#live-video-input').addEventListener('change', async (e) => {
   capturing = false;
   const file = e.target.files?.[0];
@@ -3642,8 +3703,6 @@ $('#live-video-input').addEventListener('change', async (e) => {
   toast(`Video guardado en el km ${fmtKm(computeMetrics(pts, { weightKg }).distanceM)}`);
   refreshLivePhotos();
 });
-// Con la pantalla bloqueada para el bolsillo también se puede fotografiar, sin desbloquear.
-$('#rest-photo').addEventListener('click', () => { capturing = true; $('#live-photo-input').click(); });
 $('#live-photo-input').addEventListener('change', async (e) => {
   capturing = false;
   const files = [...(e.target.files || [])];

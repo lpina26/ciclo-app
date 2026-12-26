@@ -82,12 +82,24 @@
     .locate:hover { filter: brightness(1.15); }
     .locate:active { transform: scale(0.92); }
     /* cámara: visible solo con un ride en curso, bajo el botón de ubicación */
-    .rest-cams { margin-top: 22px; display: flex; justify-content: center; gap: 10px; }
-    .rest-photo { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 999px; border: 1px solid #3a4a14; background: #111506; color: #d4ff3c; font: inherit; font-size: 15px; cursor: pointer; touch-action: manipulation; }
-    .rest-photo svg { width: 20px; height: 20px; }
-    .cam-btn { top: calc(206px + var(--safe-t)); cursor: pointer; display: none; }
-    .cam-btn svg { width: 23px; height: 23px; }
-    .vid-btn { top: 262px; }
+    /* foto y video se abren deslizando: un roce en el bolsillo no enciende la cámara */
+    .rest-cams { margin-top: 18px; display: grid; gap: 10px; }
+    .cam-slide { position: relative; height: 50px; border-radius: 999px; background: #0d0f0a; border: 1px solid #2f3a16; overflow: hidden; }
+    .cam-text { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 44px; font-size: 13.5px; font-weight: 650; letter-spacing: 0.03em; white-space: nowrap; color: #8c9b52; pointer-events: none; }
+    .cam-knob { position: absolute; left: 3px; top: 3px; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #d4ff3c; background: linear-gradient(180deg, #2a3312, #171c0a); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 3px 8px rgba(0, 0, 0, 0.6); touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+    .cam-knob svg { width: 21px; height: 21px; pointer-events: none; }
+    .cam-slide.back .cam-knob { transition: transform 0.3s var(--ease); }
+    .cam-slide.armed { border-color: #d4ff3c; }
+    .cam-slide.armed .cam-text { color: #d4ff3c; padding: 0 44px 0 0; }
+    /* sobre el mapa: un botón que al tocarlo se estira y muestra hacia dónde deslizar */
+    .map-cam { position: fixed; right: 14px; top: calc(206px + var(--safe-t)); z-index: 5; width: 46px; height: 46px; display: none; background: rgba(13, 16, 19, 0.86); border-color: var(--line-2); box-shadow: var(--shadow); transition: width 0.22s var(--ease); }
+    .map-cam.vid-cam { right: 70px; }
+    .map-cam.open { width: 206px; z-index: 6; }
+    .map-cam .cam-knob { left: auto; right: 1px; top: 1px; }
+    .map-cam .cam-text { padding: 0 44px 0 0; color: var(--ink-2); opacity: 0; transition: opacity 0.15s; }
+    .map-cam.open .cam-text { opacity: 1; }
+    .map-cam.armed .cam-text { padding: 0 0 0 44px; }
+    body[data-state="recording"] .map-cam, body[data-state="paused"] .map-cam { display: block; }
     .map-ph.is-video { position: relative; }
     .map-ph.is-video::after, .ph.is-video::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0; height: 0; border-style: solid; border-color: transparent transparent transparent #fff; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6)); pointer-events: none; }
     .map-ph.is-video::after { margin: -7px 0 0 -4px; border-width: 7px 0 7px 11px; }
@@ -809,12 +821,13 @@
     .slide-knob.back { transition: transform 0.3s var(--ease); }
     .rest-hint.warn { color: #8a5a2a; }
     .rest[hidden] { display: none; }
-    .rest-inner { width: min(360px, 88vw); transition: transform 2s ease; font-variant-numeric: tabular-nums; }
+    .rest-inner { margin-bottom: 96px; width: min(360px, 88vw); transition: transform 2s ease; font-variant-numeric: tabular-nums; }
     .rest-top { display: flex; justify-content: space-between; font-family: var(--font-display); font-size: 15px; letter-spacing: 0.16em; text-transform: uppercase; color: #3f4720; }
     body.autopaused .rest-top #rest-state, body[data-state="paused"] .rest-top #rest-state { color: #7a5a1c; }
     .rest-km { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 4px; }
     .rest-km b { font-family: var(--font-display); font-size: 128px; font-weight: 800; line-height: 0.9; color: #6f8130; }
     .rest-km span { font-family: var(--font-display); font-size: 24px; color: #3f4720; }
+    @media (max-height: 700px) { .rest-km b { font-size: 96px; } .rest-next { margin-top: 10px !important; } .rest-cams { margin-top: 12px; gap: 8px; } }
     .rest-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
     .rest-row div { display: grid; gap: 2px; }
     .rest-row b { font-family: var(--font-display); font-size: 40px; font-weight: 700; line-height: 1; color: #6a7550; }
@@ -1152,14 +1165,16 @@
   <div class="veil top" aria-hidden="true"></div>
   <div class="veil bottom" aria-hidden="true"></div>
 
-  <label class="locate glass cam-btn" id="btn-photo" aria-label="Tomar una foto del ride">
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>
-    <input type="file" id="live-photo-input" accept="image/*" capture="environment" hidden>
-  </label>
-  <label class="locate glass cam-btn vid-btn" id="btn-video" aria-label="Grabar un video del ride">
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg>
-    <input type="file" id="live-video-input" accept="video/*" capture="environment" hidden>
-  </label>
+  <div class="cam-slide map-cam" id="btn-photo" data-input="live-photo-input">
+        <span class="cam-text" data-text="‹ Desliza: foto">‹ Desliza: foto</span>
+        <button class="cam-knob" type="button" aria-label="Tomar una foto del ride: desliza a la izquierda o pulsa Enter"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg></button>
+      </div>
+  <div class="cam-slide map-cam vid-cam" id="btn-video" data-input="live-video-input">
+        <span class="cam-text" data-text="‹ Desliza: video">‹ Desliza: video</span>
+        <button class="cam-knob" type="button" aria-label="Grabar un video del ride: desliza a la izquierda o pulsa Enter"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg></button>
+      </div>
+  <input type="file" id="live-photo-input" accept="image/*" capture="environment" hidden>
+  <input type="file" id="live-video-input" accept="video/*" capture="environment" hidden>
   <button class="locate glass" id="btn-locate" type="button" aria-label="Centrar en mi ubicación">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
   </button>
@@ -1651,14 +1666,14 @@
       <p class="rest-next" id="rest-next"></p>
       <p class="rest-hint" id="rest-hint">Bloqueada para el bolsillo · GPS grabando</p>
       <div class="rest-cams">
-      <button class="rest-photo" id="rest-photo" type="button" aria-label="Tomar una foto del ride sin desbloquear">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>
-        <span>Foto</span>
-      </button>
-      <button class="rest-photo" id="rest-video" type="button" aria-label="Grabar un video del ride sin desbloquear">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg>
-        <span>Video</span>
-      </button>
+      <div class="cam-slide " id="rest-photo" data-input="live-photo-input">
+        <span class="cam-text" data-text="Desliza para foto">Desliza para foto</span>
+        <button class="cam-knob" type="button" aria-label="Tomar una foto del ride: desliza a la derecha o pulsa Enter"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg></button>
+      </div>
+      <div class="cam-slide " id="rest-video" data-input="live-video-input">
+        <span class="cam-text" data-text="Desliza para video">Desliza para video</span>
+        <button class="cam-knob" type="button" aria-label="Grabar un video del ride: desliza a la derecha o pulsa Enter"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg></button>
+      </div>
       </div>
     </div>
     <div class="slide" id="rest-slide">
