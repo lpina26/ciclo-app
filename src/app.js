@@ -1526,7 +1526,7 @@ $('#merge-box').addEventListener('click', async (e) => {
   }
   const gone = removedId === a.id ? a : b;
   await movePhotos(removedId, ride.id, photoMover(gone.points, ride.points)).catch(() => 0);
-  await trashRide(gone).catch(() => {}); // copia de la segunda parte en Descartados, por si acaso
+  await trashRide(gone).catch(() => {}); renderTrash(); // copia de la segunda parte en Descartados, por si acaso
   deleteRide(removedId);
   deleteRideVideos(removedId).catch(() => {});
   renderRides();
