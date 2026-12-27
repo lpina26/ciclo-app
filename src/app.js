@@ -18,7 +18,7 @@ import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } f
 import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.js';
 import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
-import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
+import { pickVoice, spanishVoices, voiceLabel, cheerBeats } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
 import { Cheer, effortMoment } from './cheer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
@@ -283,18 +283,25 @@ function unlockVoiceOnTouch() {
   document.addEventListener('pointerdown', unlock, true);
 }
 
-function speak(text, { force = false } = {}) {
+let saying = []; // se conservan hasta la próxima frase: Safari puede cortar las que nadie retiene
+function speak(text, { force = false, beats = null } = {}) {
   if ((!voiceOn && !force) || !('speechSynthesis' in window)) return;
   try {
-    const u = new SpeechSynthesisUtterance(text);
     const v = currentVoice();
-    u.lang = v ? v.lang.replace('_', '-') : 'es-419';
-    if (v) u.voice = v;
-    u.rate = 1.02;
+    saying = (beats || [{ text, rate: 1.02, pitch: 1 }]).map((b) => {
+      const u = new SpeechSynthesisUtterance(b.text);
+      u.lang = v ? v.lang.replace('_', '-') : 'es-419';
+      if (v) u.voice = v;
+      u.rate = b.rate;
+      u.pitch = b.pitch;
+      u.volume = 1;
+      return u;
+    });
     speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+    for (const u of saying) speechSynthesis.speak(u);
   } catch { /* sin voz disponible */ }
 }
+const speakCheer = (line, opts) => speak(line, { ...opts, beats: cheerBeats(line) });
 
 function renderVoicePick() {
   const sel = $('#voice-pick');
@@ -324,7 +331,7 @@ $('#cheer-toggle').addEventListener('click', () => {
   cheerOn = !cheerOn;
   try { localStorage.setItem(CHEER_KEY, cheerOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
   renderGoalForm();
-  if (cheerOn) speak('¡Vamos con todo, demoledor! Te doy ánimo en las subidas duras, al coronar y cuando falte poco para tu meta.', { force: true });
+  if (cheerOn) speakCheer('¡Vamos con todo, demoledor! Voy contigo en las subidas, al coronar y cuando falte poco. ¡Dale, que tú puedes!', { force: true });
   else toast('Voz de ánimo desactivada');
 });
 
@@ -333,7 +340,7 @@ function maybeCheer(points, m) {
   if ('speechSynthesis' in window && speechSynthesis.speaking) return; // no pisar otro aviso
   const moment = effortMoment(points, { hrMax: hrMaxFor({ hrMax }), goalPct: goalProgress(goal, m) });
   const line = cheer.next(moment, Date.now());
-  if (line) speak(line);
+  if (line) speakCheer(line);
 }
 
 function resetCoach(points = []) {

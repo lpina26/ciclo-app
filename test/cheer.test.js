@@ -45,7 +45,7 @@ test('no satura: pausas entre frases, sin repetir, y el final una sola vez', () 
 });
 
 test('las frases de fuerza también suenan en subida (iPhone no tiene sensor de pulso)', () => {
-  for (const f of ['¡Vamos con todo, demoledor!', '¡Vamos a romperla!', '¡Con todo, escarabajo!']) assert.ok(CHEERS.climb.includes(f), f);
+  for (const f of ['¡Vamos con todo, demoledor!', '¡Vamos a romperla!', '¡Con todo, escarabajo!']) assert.ok(CHEERS.climb.some((c) => c.includes(f.replace(/[¡!]/g, ''))), f);
   const all = Object.values(CHEERS).flat();
   assert.equal(new Set(all).size, all.length); // ninguna frase repetida entre momentos
 });

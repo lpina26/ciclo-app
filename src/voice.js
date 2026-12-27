@@ -44,3 +44,19 @@ export function voiceLabel(v) {
   const r = regionOf(v.lang);
   return `${name} · ${REGION_NAME[r] || r || 'español'}`;
 }
+
+/**
+ * Una frase de ánimo no se lee de corrido: se parte en golpes de voz. Los gritos (¡…!) van más agudos
+ * y rápidos, y suben hacia el remate; lo que no es grito va calmado. Así no suena plano.
+ */
+export function cheerBeats(line) {
+  const parts = String(line).match(/¡[^!]*!|[^¡!.]+\.?/g)?.map((s) => s.trim()).filter(Boolean) || [];
+  const shouts = parts.filter((s) => s.startsWith('¡')).length;
+  let k = 0;
+  return parts.map((text) => {
+    if (!text.startsWith('¡')) return { text, rate: 0.98, pitch: 1 };
+    const up = shouts > 1 ? k / (shouts - 1) : 1;
+    k += 1;
+    return { text, rate: +(1.08 + 0.08 * up).toFixed(2), pitch: +(1.15 + 0.17 * up).toFixed(2) };
+  });
+}
