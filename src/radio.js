@@ -50,7 +50,7 @@ export const RADIO = {
   ],
   ultimo: [
     { id: 'real-1', text: '¡Vamos, escarabajo, no pares! ¡Queda el último kilómetro y la rompes!' },
-    { id: 'faltan-2', text: '¡Último kilómetro! ¡Ánimo, escarabajo! ¡Vamos!' },
+    { id: 'faltan-2', text: '¡Ánimo, escarabajo! ¡El último kilómetro!' },
   ],
   final: [
     { id: 'real-2', text: '¡Vamos con todo! ¡Déjalo todo en la pista!' },
@@ -71,6 +71,10 @@ export const RADIO = {
 };
 export const RADIO_IDS = [...new Set(Object.values(RADIO).flat().map((c) => c.id))];
 export const RADIO_VOICES = { el: 'Hombre', ella: 'Mujer' };
+// Frases que en esa voz no se entienden bien: no se dicen, y en su momento suena otra.
+const RADIO_FUERA = { ella: ['subida-6', 'subida-7', 'subida-10', 'cima-1', 'cima-4', 'ritmo-1', 'final-2', 'final-3', 'pulso-0', 'real-3', 'real-4'] };
+/** Las frases que existen en esa voz. */
+export const radioIds = (voice) => RADIO_IDS.filter((id) => !RADIO_FUERA[voice]?.includes(id));
 
 const GAP_MS = 150000;               // entre una frase y otra, al menos 2,5 min
 const GAPS = { cima: 30000, ultimo: 0, 'meta-0': 0 };

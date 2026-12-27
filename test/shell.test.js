@@ -40,15 +40,20 @@ test('la versión visible en la app coincide con la del service worker', async (
 });
 
 // ---------- Audios de la radio: se guardan aparte y nunca impiden instalar la app ----------
-const { RADIO_IDS, RADIO_VOICES } = await import('../src/radio.js');
+const { RADIO, RADIO_IDS, RADIO_VOICES, radioIds } = await import('../src/radio.js');
 const clipDirs = Object.keys(RADIO_VOICES).map((v) => `audio/radio/${v}`);
+const voiceOf = (dir) => dir.split('/').pop();
 const clipsIn = (dir) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f) => f.endsWith('.m4a')) : []);
 
-test('las dos voces tienen todas las frases, y son M4A', { skip: !clipDirs.some((d) => clipsIn(d).length) && 'aún no están los audios' }, () => {
+test('cada voz tiene los audios de sus frases, y son M4A', { skip: !clipDirs.some((d) => clipsIn(d).length) && 'aún no están los audios' }, () => {
   for (const dir of clipDirs) {
-    assert.deepEqual(clipsIn(dir).sort(), RADIO_IDS.map((id) => `${id}.m4a`).sort(), dir);
+    assert.deepEqual(clipsIn(dir).sort(), radioIds(voiceOf(dir)).map((id) => `${id}.m4a`).sort(), dir);
     for (const f of clipsIn(dir)) assert.equal(readFileSync(join(root, dir, f)).toString('latin1', 4, 8), 'ftyp', `${dir}/${f}`);
   }
+});
+
+test('en las dos voces, cada momento tiene al menos una frase', () => {
+  for (const v of Object.keys(RADIO_VOICES)) for (const [k, list] of Object.entries(RADIO)) assert.ok(list.some((c) => radioIds(v).includes(c.id)), `${v}: ${k}`);
 });
 
 test('los audios no van en SHELL, y el selector ofrece las dos voces', () => {

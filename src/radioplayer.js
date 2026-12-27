@@ -16,7 +16,7 @@ const TOUCHES = ['pointerup', 'touchend', 'click', 'keydown']; // en iPhone, apo
 
 export class RadioPlayer {
   constructor({
-    ids = [],
+    ids = () => [],           // frases que existen en una voz
     voice = 'el',
     url = (id, v) => `./audio/radio/${v}/${id}.m4a`,
     makeContext = () => new (window.AudioContext || window.webkitAudioContext)(),
@@ -66,6 +66,7 @@ export class RadioPlayer {
 
   /** ¿Está decodificado? Si no, lo pide para la próxima. */
   has(id) {
+    if (!this.ids(this.voice).includes(id)) return false;
     this.#load(id);
     return !!this.clips.get(id)?.buf;
   }
@@ -180,7 +181,7 @@ export class RadioPlayer {
     const { clips } = this;
     if (this.preloading === clips) return;
     this.preloading = clips;
-    for (const id of this.ids) {
+    for (const id of this.ids(this.voice)) {
       if (this.clips !== clips) return; // cambió la voz: ya va otra carga
       await this.#load(id);
     }

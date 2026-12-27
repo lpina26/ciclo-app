@@ -5,7 +5,7 @@ import { RadioPlayer } from '../src/radioplayer.js';
 const flush = async () => { for (let i = 0; i < 40; i += 1) await null; };
 
 // Teléfono de mentira: reloj, audio, red y toques a mano. `gesture`: el audio parte solo dentro de un toque.
-function phone({ gesture = false, ids = ['a'], ...over } = {}) {
+function phone({ gesture = false, ids = () => ['a'], ...over } = {}) {
   const w = { now: 0, talking: false, touching: false, played: [], stopped: 0, decodes: 0, fetches: [], ctxs: [], listeners: new Map(), broken: false };
   class Ctx {
     constructor() { this.state = 'suspended'; this.currentTime = 0; this.destination = {}; w.ctxs.push(this); }
@@ -39,7 +39,7 @@ function phone({ gesture = false, ids = ['a'], ...over } = {}) {
 }
 
 test('suena tras el toque, y cada clip se descarga y decodifica una sola vez', async () => {
-  const w = phone({ ids: ['a', 'b'] });
+  const w = phone({ ids: () => ['a', 'b'] });
   w.player.unlock();
   await flush();
   assert.equal(w.player.ready(), true);
@@ -184,7 +184,7 @@ test('si iOS no avisa el final, la radio se libera sola y renueva un audio pegad
 test('al cambiar de voz nunca suena la otra, ni la que venía cargándose', async () => {
   let free;
   const slow = new Promise((ok) => { free = ok; });
-  const w = phone({ ids: ['a', 'b'], fetchFn: async (u) => { if (u.includes('/el/b')) await slow; return { ok: !u.includes('/ella/a'), arrayBuffer: async () => u }; } });
+  const w = phone({ ids: () => ['a', 'b'], fetchFn: async (u) => { if (u.includes('/el/b')) await slow; return { ok: !u.includes('/ella/a'), arrayBuffer: async () => u }; } });
   w.player.unlock();
   await flush();
   assert.equal(w.player.has('a'), true);

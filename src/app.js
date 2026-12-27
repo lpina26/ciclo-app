@@ -20,7 +20,7 @@ import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
-import { Radio, RADIO_IDS, RADIO_VOICES } from './radio.js';
+import { Radio, radioIds, RADIO_VOICES } from './radio.js';
 import { RadioPlayer } from './radioplayer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
@@ -307,7 +307,7 @@ function speak(text, { force = false } = {}) {
 }
 // recién pedido, el aviso puede tardar un instante en figurar como "hablando"
 const voiceBusy = () => 'speechSynthesis' in window && (performance.now() - spokeAt < 600 || speechSynthesis.speaking || speechSynthesis.pending);
-const radioPlayer = new RadioPlayer({ ids: RADIO_IDS, voice: radioVoice, speaking: voiceBusy });
+const radioPlayer = new RadioPlayer({ ids: radioIds, voice: radioVoice, speaking: voiceBusy });
 
 function renderVoicePick() {
   const sel = $('#voice-pick');
@@ -366,7 +366,7 @@ $('#radio-voz').addEventListener('change', (e) => {
 // Guarda en el teléfono las frases de la voz elegida, para que suenen sin señal.
 function saveRadioVoice() {
   if (!radioOn || !('serviceWorker' in navigator)) return;
-  const urls = RADIO_IDS.map((id) => new URL(radioPlayer.url(id, radioVoice), location.href).href);
+  const urls = radioIds(radioVoice).map((id) => new URL(radioPlayer.url(id, radioVoice), location.href).href);
   navigator.serviceWorker.ready.then((reg) => reg.active?.postMessage({ type: 'radio', urls })).catch(() => {});
 }
 // después de abrir, sin competir con el mapa; el saludo queda decodificado para sonar apenas se toque Iniciar
