@@ -4,7 +4,7 @@
 
 const SHELL_CACHE = 'ciclo-shell-v51';
 const TILE_CACHE = 'ciclo-tiles-v1';
-const RADIO_CACHE = 'ciclo-radio-v1'; // sigue entre versiones; si cambian los audios, subir este número
+const RADIO_CACHE = 'ciclo-radio-v1'; // frases de la radio: siguen entre versiones; si cambian los audios, subir este número
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
 const CDN_HOSTS = ['unpkg.com'];
@@ -69,34 +69,31 @@ const SHELL = [
   './vendor/maplibre-gl.js',
 ];
 
-// Frases de la radio de equipo (radio.js). Van aparte de SHELL: si falta una, la app se instala igual.
-const RADIO_CLIPS = [
-  './audio/radio/salida-0.wav',
-  './audio/radio/subida-0.wav',
-  './audio/radio/subida-1.wav',
-  './audio/radio/subida-2.wav',
-  './audio/radio/subida-3.wav',
-  './audio/radio/cima-0.wav',
-  './audio/radio/cima-1.wav',
-  './audio/radio/ritmo-0.wav',
-  './audio/radio/ritmo-1.wav',
-  './audio/radio/mitad-0.wav',
-  './audio/radio/faltan-0.wav',
-  './audio/radio/faltan-1.wav',
-  './audio/radio/faltan-2.wav',
-  './audio/radio/meta-0.wav',
-];
-const RADIO_WAIT_MS = 20000; // con mala señal la instalación no las espera más: se guardan al usarlas
-
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
-  e.waitUntil(Promise.race([saveClips(), new Promise((ok) => { setTimeout(ok, RADIO_WAIT_MS); })]).catch(() => {}));
 });
 
-async function saveClips() {
-  for (const url of RADIO_CLIPS) {
-    try { await clip(new Request(url)); } catch { /* esa frase no sonará sin red */ }
+// Frases de la radio de equipo: la app pide guardar solo las de la voz elegida. Van fuera de la instalación:
+// si falta una o la señal es mala, la app se instala igual y se intenta de nuevo al volver a abrirla.
+const CLIP_WAIT_MS = 20000;
+const isClip = (url) => url.origin === self.location.origin && url.pathname.includes('/audio/radio/');
+let radioWant = null;
+self.addEventListener('message', (e) => {
+  if (e.data?.type !== 'radio' || !Array.isArray(e.data.urls)) return;
+  e.waitUntil(saveClips(e.data.urls).catch(() => {}));
+});
+
+async function saveClips(urls) {
+  const want = urls.map((u) => new URL(u, self.location.href)).filter(isClip).map((u) => u.href);
+  if (!want.length) return;
+  radioWant = want;
+  for (const url of want) {
+    if (radioWant !== want) return; // se eligió otra voz entre medio
+    await Promise.race([clip(new Request(url)).catch(() => {}), new Promise((ok) => { setTimeout(ok, CLIP_WAIT_MS); })]);
   }
+  if (radioWant !== want) return;
+  const cache = await caches.open(RADIO_CACHE);
+  for (const req of await cache.keys()) if (!want.includes(req.url)) await cache.delete(req); // la otra voz
 }
 
 // Una frase: primero la copia. Un audio que falta o llega roto no se guarda ni se reemplaza por index.html.
@@ -195,7 +192,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(tileFirst(req));
     return;
   }
-  if (url.origin === self.location.origin && url.pathname.includes('/audio/radio/')) {
+  if (isClip(url)) {
     // un pedido por partes (206) no se puede guardar: va directo a la red
     if (!req.headers.has('range')) e.respondWith(clip(req));
     return;

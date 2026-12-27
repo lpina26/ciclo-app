@@ -7,7 +7,7 @@
 // "transient" se reporta mudo en algunas versiones de iOS. A cambio, el modo silencio del iPhone calla la radio.
 
 const WAIT_MS = 8000;       // más que esto detrás de otro aviso, la frase ya no viene al caso
-const POLL_MS = 200;
+const POLL_MS = 100;
 const RETRY_MS = 60000;     // un clip que falló se vuelve a pedir pasado este tiempo
 const LOAD_MS = 20000;
 const WAKE_EVERY_MS = 3000;
@@ -17,7 +17,8 @@ const TOUCHES = ['pointerup', 'touchend', 'click', 'keydown']; // en iPhone, apo
 export class RadioPlayer {
   constructor({
     ids = [],
-    url = (id) => `./audio/radio/${id}.wav`,
+    voice = 'el',
+    url = (id, v) => `./audio/radio/${v}/${id}.m4a`,
     makeContext = () => new (window.AudioContext || window.webkitAudioContext)(),
     fetchFn = (u) => fetch(u),
     speaking = () => false,   // ¿hay un aviso hablado sonando?
@@ -25,7 +26,7 @@ export class RadioPlayer {
     clock = () => performance.now(),
     sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); }),
   } = {}) {
-    Object.assign(this, { ids, url, makeContext, fetchFn, speaking, target, clock, sleep });
+    Object.assign(this, { ids, voice, url, makeContext, fetchFn, speaking, target, clock, sleep });
     this.ctx = null;
     this.clips = new Map();   // id → { p, buf, failedAt }
     this.job = null;          // frase en curso: esperando o sonando
@@ -41,6 +42,15 @@ export class RadioPlayer {
     this.#arm(); // si el toque no bastó, el siguiente lo intenta de nuevo
     this.#open();
     this.#preload();
+  }
+
+  /** Cambia de voz: lo cargado de la otra se olvida, así nunca se mezclan. */
+  setVoice(voice) {
+    if (voice === this.voice) return;
+    this.stop();
+    this.voice = voice;
+    this.clips = new Map();
+    this.preloading = null;
   }
 
   /** ¿Puede sonar ahora? Si iOS suspendió el audio (llamada, Siri), intenta retomarlo. */
@@ -167,10 +177,14 @@ export class RadioPlayer {
 
   // de a uno: no compite con el mapa ni llena la memoria de golpe
   async #preload() {
-    if (this.preloading) return;
-    this.preloading = true;
-    for (const id of this.ids) await this.#load(id);
-    this.preloading = false;
+    const { clips } = this;
+    if (this.preloading === clips) return;
+    this.preloading = clips;
+    for (const id of this.ids) {
+      if (this.clips !== clips) return; // cambió la voz: ya va otra carga
+      await this.#load(id);
+    }
+    if (this.preloading === clips) this.preloading = null;
   }
 
   // Se descarga y decodifica una sola vez por sesión. La promesa nunca falla.
@@ -188,7 +202,7 @@ export class RadioPlayer {
   }
 
   async #fetchClip(id) {
-    const res = await this.fetchFn(this.url(id));
+    const res = await this.fetchFn(this.url(id, this.voice));
     if (!res.ok) throw new Error(`${id}: ${res.status}`);
     const data = await res.arrayBuffer();
     if (!this.ctx) this.ctx = this.makeContext();

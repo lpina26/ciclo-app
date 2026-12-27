@@ -20,7 +20,7 @@ import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
 import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
-import { Radio, RADIO_IDS } from './radio.js';
+import { Radio, RADIO_IDS, RADIO_VOICES } from './radio.js';
 import { RadioPlayer } from './radioplayer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
@@ -205,6 +205,8 @@ if (!GOALS[goal.type]) goal = { type: 'none' }; // una meta desconocida no puede
 let voiceOn = getVoice();
 const RADIO_KEY = 'ciclo:cheer'; // el nombre viene de la antigua voz de ánimo: así se respeta lo que eligió el rider
 let radioOn = (() => { try { return localStorage.getItem(RADIO_KEY) !== 'off'; } catch { return true; } })();
+const RADIO_VOICE_KEY = 'ciclo:radio-voz';
+let radioVoice = (() => { try { const v = localStorage.getItem(RADIO_VOICE_KEY); return Object.hasOwn(RADIO_VOICES, v) ? v : 'el'; } catch { return 'el'; } })();
 let liveSplits = [];   // tramos de 5 km ya completados en el ride en curso
 let announced = 0;     // cuántos tramos ya se anunciaron
 
@@ -275,10 +277,13 @@ function currentVoice() {
 
 // iPhone solo deja hablar después de un toque en la pantalla. Tras una recuperación automática
 // (sin toque) se habilita la voz con el primer toque, sea cual sea.
+function unlockVoice() {
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch { /* sin voz */ }
+}
 function unlockVoiceOnTouch() {
   if (!('speechSynthesis' in window)) return;
   const unlock = () => {
-    try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch { /* sin voz */ }
+    unlockVoice();
     document.removeEventListener('pointerdown', unlock, true);
   };
   document.addEventListener('pointerdown', unlock, true);
@@ -302,7 +307,7 @@ function speak(text, { force = false } = {}) {
 }
 // recién pedido, el aviso puede tardar un instante en figurar como "hablando"
 const voiceBusy = () => 'speechSynthesis' in window && (performance.now() - spokeAt < 600 || speechSynthesis.speaking || speechSynthesis.pending);
-const radioPlayer = new RadioPlayer({ ids: RADIO_IDS, speaking: voiceBusy });
+const radioPlayer = new RadioPlayer({ ids: RADIO_IDS, voice: radioVoice, speaking: voiceBusy });
 
 function renderVoicePick() {
   const sel = $('#voice-pick');
@@ -327,7 +332,9 @@ if ('speechSynthesis' in window) {
 }
 
 // ---------- Radio de equipo: frases grabadas según lo que pasa en el ride ----------
-let radio = new Radio();
+const LAST_KM_KEY = 'ciclo:radio-km'; // qué frase de último km sonó en el ride anterior: se turnan
+const newRadio = () => new Radio({ lastKm: (() => { try { return localStorage.getItem(LAST_KM_KEY); } catch { return null; } })() });
+let radio = newRadio();
 $('#cheer-toggle').addEventListener('click', () => {
   radioOn = !radioOn;
   try { localStorage.setItem(RADIO_KEY, radioOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
@@ -335,6 +342,7 @@ $('#cheer-toggle').addEventListener('click', () => {
   if (radioOn) {
     radioPlayer.unlock();
     sayRadio(radio.start(Date.now()));
+    saveRadioVoice();
     toast('Radio activada. ¿No la escuchas? Sube el volumen y quita el modo silencio.', 4500);
   } else {
     if (recorder.state === 'recording') radioPlayer.stop();
@@ -343,15 +351,60 @@ $('#cheer-toggle').addEventListener('click', () => {
   }
 });
 
+$('#radio-voz').value = radioVoice;
+$('#radio-voz').addEventListener('click', () => radioPlayer.unlock()); // en iPhone habilita el toque, no el cambio
+$('#radio-voz').addEventListener('change', (e) => {
+  radioVoice = Object.hasOwn(RADIO_VOICES, e.target.value) ? e.target.value : 'el';
+  try { localStorage.setItem(RADIO_VOICE_KEY, radioVoice); } catch { /* sin almacenamiento */ }
+  radioPlayer.setVoice(radioVoice);
+  radioPlayer.unlock();
+  // muestra, aunque la radio esté apagada
+  radioPlayer.play('salida-0').then((ok) => { if (!ok) toast('Todavía no puedo tocar esa voz: revisa tu conexión.', 4000); });
+  saveRadioVoice();
+});
+
+// Guarda en el teléfono las frases de la voz elegida, para que suenen sin señal.
+function saveRadioVoice() {
+  if (!radioOn || !('serviceWorker' in navigator)) return;
+  const urls = RADIO_IDS.map((id) => new URL(radioPlayer.url(id, radioVoice), location.href).href);
+  navigator.serviceWorker.ready.then((reg) => reg.active?.postMessage({ type: 'radio', urls })).catch(() => {});
+}
+// después de abrir, sin competir con el mapa; el saludo queda decodificado para sonar apenas se toque Iniciar
+setTimeout(() => part('radio', () => {
+  if (!radioOn) return;
+  saveRadioVoice();
+  radioPlayer.has('salida-0');
+}), 2500);
+
+const radioOk = () => radioOn && !autoPaused && $('#fall').hidden;
 function sayRadio(id) {
   const from = radio;
-  radioPlayer.play(id, { ok: () => radioOn && !autoPaused && $('#fall').hidden }).then((played) => { if (!played) from.undo(); });
+  radioPlayer.play(id, { ok: radioOk }).then((played) => {
+    if (!played) from.undo();
+    else if (id === 'real-1' || id === 'faltan-2') try { localStorage.setItem(LAST_KM_KEY, id); } catch { /* sin almacenamiento */ }
+  });
+}
+
+// Partida: saluda la radio en vez de la voz sintética, si de verdad puede sonar ya. Si no, va el aviso de siempre.
+const HELLO_MS = 1200;
+function greet(text) {
+  let answered = false;
+  const spoken = () => { if (!answered) { answered = true; if (recorder.state === 'recording') speak(text); } };
+  try {
+    // el aviso puede salir recién en un segundo, ya fuera del toque: la voz se habilita ahora o iPhone la calla todo el ride
+    if (voiceOn && 'speechSynthesis' in window) { unlockVoice(); speechSynthesis.cancel(); }
+    const from = radio;
+    const id = from.start(Date.now());
+    radioPlayer.stop();
+    radioPlayer.unlock();
+    radioPlayer.play(id, { ok: radioOk, waitMs: HELLO_MS }).then((played) => { if (!played) { from.undo(); spoken(); } });
+  } catch { spoken(); }
 }
 
 function radioTick(points, m) {
   if (recorder.state !== 'recording' || autoPaused || !$('#fall').hidden) return;
   const id = radio.next({
-    points, m, goal, pct: goalProgress(goal, m), splits: liveSplits, now: Date.now(),
+    points, m, goal, pct: goalProgress(goal, m), splits: liveSplits, hrMax: hrMaxFor({ hrMax }), now: Date.now(),
     // apagada también lleva la cuenta: al encenderla no dice lo que ya pasó
     busy: !radioOn || radioPlayer.busy || voiceBusy() || !radioPlayer.ready(),
     can: (c) => radioPlayer.has(c),
@@ -362,7 +415,7 @@ function radioTick(points, m) {
 function resetCoach(points = []) {
   liveSplits = splitReport(points, { weightKg, hrMax: hrMaxFor({ hrMax }) }).filter((s) => !s.partial);
   announced = liveSplits.length;
-  radio = new Radio();
+  radio = newRadio();
   if (points.length) part('radio', () => {
     const m = computeMetrics(points, { weightKg });
     radio.resume({ points, m, goal, pct: goalProgress(goal, m), splits: liveSplits, now: Date.now() });
@@ -959,12 +1012,13 @@ function startRide() {
   hideRecover();
   if (getSafety().fall) askMotionPermission().then(startFallDetection);
   toast(resuming ? 'Entrenamiento reanudado' : 'Entrenamiento iniciado');
-  speak(resuming ? 'Entrenamiento reanudado.' : `Entrenamiento iniciado.${goal.type !== 'none' && goal.value > 0 ? ` ${fmtGoal(goal).replace('Meta:', 'Tu meta:').replace('km/h', 'kilómetros por hora').replace(/ km\b/, ' kilómetros')}.` : ''}`);
+  const hello = resuming ? 'Entrenamiento reanudado.' : `Entrenamiento iniciado.${goal.type !== 'none' && goal.value > 0 ? ` ${fmtGoal(goal).replace('Meta:', 'Tu meta:').replace('km/h', 'kilómetros por hora').replace(/ km\b/, ' kilómetros')}.` : ''}`;
   // con el GPS ya pedido, y dentro del toque en Iniciar: iPhone solo deja sonar si el audio se abre aquí
-  if (radioOn) part('radio', () => {
-    radioPlayer.unlock();
-    if (!resuming) sayRadio(radio.start(Date.now()));
-  });
+  if (radioOn && !resuming) greet(hello);
+  else {
+    speak(hello);
+    if (radioOn) part('radio', () => radioPlayer.unlock());
+  }
 }
 
 function pauseRide({ silent = false } = {}) {

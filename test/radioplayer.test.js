@@ -27,7 +27,7 @@ function phone({ gesture = false, ids = ['a'], ...over } = {}) {
   w.player = new RadioPlayer({
     ids,
     makeContext: () => new Ctx(),
-    fetchFn: async (u) => { w.fetches.push(u); return { ok: true, status: 200, arrayBuffer: async () => 'bien' }; },
+    fetchFn: async (u) => { w.fetches.push(u); return { ok: true, status: 200, arrayBuffer: async () => u }; },
     speaking: () => w.talking,
     target: { addEventListener: (e, f) => w.listeners.set(e, f), removeEventListener: (e) => w.listeners.delete(e) },
     clock: () => w.now,
@@ -48,7 +48,7 @@ test('suena tras el toque, y cada clip se descarga y decodifica una sola vez', a
   w.played[0].onended();
   assert.equal(w.player.busy, false);
   assert.equal(await w.player.play('a'), true);
-  assert.deepEqual(w.fetches, ['./audio/radio/a.wav', './audio/radio/b.wav']);
+  assert.deepEqual(w.fetches, ['./audio/radio/el/a.m4a', './audio/radio/el/b.m4a']);
   assert.equal(w.decodes, 2);
   assert.equal(w.listeners.size, 0); // ya no escucha toques
 });
@@ -179,4 +179,35 @@ test('si iOS no avisa el final, la radio se libera sola y renueva un audio pegad
   assert.equal(w.decodes, 1);
   w.player.rest();
   assert.equal(w.ctxs[1].state, 'suspended');
+});
+
+test('al cambiar de voz nunca suena la otra, ni la que venía cargándose', async () => {
+  let free;
+  const slow = new Promise((ok) => { free = ok; });
+  const w = phone({ ids: ['a', 'b'], fetchFn: async (u) => { if (u.includes('/el/b')) await slow; return { ok: !u.includes('/ella/a'), arrayBuffer: async () => u }; } });
+  w.player.unlock();
+  await flush();
+  assert.equal(w.player.has('a'), true);
+  w.player.setVoice('ella');
+  w.player.unlock();
+  free();
+  await flush();
+  assert.equal(w.player.has('a'), false); // falta en esta voz: no se usa la otra
+  assert.equal(await w.player.play('a'), false);
+  assert.equal(await w.player.play('b'), true);
+  assert.equal(w.played[0].buffer.data, './audio/radio/ella/b.m4a');
+});
+
+test('saludo al partir: suena enseguida o avisa rápido que no', async () => {
+  const w = phone();
+  assert.equal(w.player.has('a'), false); // se deja listo antes del toque, sin sonar
+  await flush();
+  assert.equal(w.ctxs[0].state, 'suspended');
+  w.player.unlock();
+  assert.equal(await w.player.play('a', { waitMs: 1200 }), true);
+  assert.ok(w.now <= 200);
+  const mute = phone({ fetchFn: () => new Promise(() => {}) });
+  mute.player.unlock();
+  assert.equal(await mute.player.play('a', { waitMs: 1200 }), false);
+  assert.ok(mute.now <= 1400);
 });

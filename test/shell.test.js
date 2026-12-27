@@ -40,20 +40,21 @@ test('la versión visible en la app coincide con la del service worker', async (
 });
 
 // ---------- Audios de la radio: se guardan aparte y nunca impiden instalar la app ----------
-const clipList = [...(sw.match(/const RADIO_CLIPS = \[([\s\S]*?)\];/)?.[1] || '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const { RADIO_IDS, RADIO_VOICES } = await import('../src/radio.js');
+const clipDirs = Object.keys(RADIO_VOICES).map((v) => `audio/radio/${v}`);
+const clipsIn = (dir) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f) => f.endsWith('.m4a')) : []);
 
-test('sw.js guarda exactamente las frases de la radio, fuera de SHELL', async () => {
-  const { RADIO_IDS } = await import('../src/radio.js');
-  assert.deepEqual(clipList, RADIO_IDS.map((id) => `./audio/radio/${id}.wav`));
-  assert.ok(!shell.some((f) => f.includes('audio/')));
+test('las dos voces tienen todas las frases, y son M4A', { skip: !clipDirs.some((d) => clipsIn(d).length) && 'aún no están los audios' }, () => {
+  for (const dir of clipDirs) {
+    assert.deepEqual(clipsIn(dir).sort(), RADIO_IDS.map((id) => `${id}.m4a`).sort(), dir);
+    for (const f of clipsIn(dir)) assert.equal(readFileSync(join(root, dir, f)).toString('latin1', 4, 8), 'ftyp', `${dir}/${f}`);
+  }
 });
 
-const wavs = existsSync(join(root, 'audio/radio')) ? readdirSync(join(root, 'audio/radio')).filter((f) => f.endsWith('.wav')) : [];
-test('los audios existen todos y son WAV', { skip: !wavs.length && 'aún no están los audios' }, () => {
-  for (const f of clipList) {
-    const b = readFileSync(join(root, f));
-    assert.equal(b.toString('latin1', 0, 4) + b.toString('latin1', 8, 12), 'RIFFWAVE', f);
-  }
+test('los audios no van en SHELL, y el selector ofrece las dos voces', () => {
+  assert.ok(!shell.some((f) => f.includes('audio/')));
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  for (const [v, name] of Object.entries(RADIO_VOICES)) assert.ok(html.includes(`<option value="${v}">${name}</option>`));
 });
 
 // sw.js corriendo de verdad, con cachés y red de mentira
@@ -68,6 +69,8 @@ async function runSw(net) {
     return {
       match: async (r) => m.get(urlOf(r))?.clone(),
       put: async (r, res) => { if (res.status === 206) throw new TypeError('206'); m.set(urlOf(r), res); },
+      keys: async () => [...m.keys()].map((url) => ({ url })),
+      delete: async (r) => m.delete(urlOf(r)),
       addAll: async (list) => { for (const u of list) m.set(urlOf(u), new Response('ok')); },
     };
   };
@@ -78,9 +81,9 @@ async function runSw(net) {
     match: async (r) => { for (const m of stores.values()) { const h = m.get(urlOf(r)); if (h) return h.clone(); } return undefined; },
   };
   class Req extends Request { constructor(u, o) { super(new URL(u, 'https://x.io/app/').href, o); } }
-  const self = { addEventListener: (n, f) => { on[n] = f; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, location: { origin: 'https://x.io' } };
+  const self = { addEventListener: (n, f) => { on[n] = f; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, location: { origin: 'https://x.io', href: 'https://x.io/app/sw.js' } };
   runInNewContext(sw, { self, caches, fetch: async (r) => net(urlOf(r)), Request: Req, Response, URL, Promise, Date, console, setTimeout: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return t; } });
-  const life = async (name) => { const w = []; on[name]({ waitUntil: (p) => w.push(p) }); await Promise.all(w); };
+  const life = async (name, ev = {}) => { const w = []; on[name]({ ...ev, waitUntil: (p) => w.push(p) }); await Promise.all(w); };
   const get = (path, headers = {}) => {
     let out;
     on.fetch({ request: new Req(path, { headers }), respondWith: (p) => { out = p; } });
@@ -88,28 +91,56 @@ async function runSw(net) {
   };
   return { stores, life, get };
 }
-const CLIP = 'https://x.io/app/audio/radio/meta-0.wav';
+const clipUrls = (v) => RADIO_IDS.map((id) => `https://x.io/app/audio/radio/${v}/${id}.m4a`);
+const CLIP = clipUrls('el')[0];
+const m4a = () => new Response('ftyp', { headers: { 'content-type': 'audio/mp4' } });
+const saved = (w) => [...(w.stores.get('ciclo-radio-v1')?.keys() ?? [])];
 
-test('la app se instala aunque falten los audios o no haya red para ellos', async () => {
-  for (const net of [() => new Response('no', { status: 404 }), () => { throw new TypeError('sin red'); }]) {
+test('instalar la app no pide ni espera los audios', async () => {
+  let asked = 0;
+  const w = await runSw(() => { asked += 1; return new Promise(() => {}); });
+  await w.life('install');
+  assert.equal(asked, 0);
+  assert.equal([...w.stores.keys()].filter((k) => k.startsWith('ciclo-shell-')).length, 1);
+});
+
+test('audio que falta o sin red: no se guarda y nunca llega index.html en su lugar', async () => {
+  for (const net of [() => new Response('no', { status: 404 }), () => { throw new TypeError('sin red'); }, () => new Response('<html>', { headers: { 'content-type': 'text/html' } })]) {
     const w = await runSw(net);
     await w.life('install');
-    assert.equal([...w.stores.keys()].filter((k) => k.startsWith('ciclo-shell-')).length, 1);
-    assert.equal(w.stores.get('ciclo-radio-v1')?.size ?? 0, 0); // un 404 no se guarda
-    const res = await w.get(CLIP);
-    assert.equal(res.ok, false); // nunca index.html en lugar del audio
+    await w.life('message', { data: { type: 'radio', urls: clipUrls('el') } });
+    assert.deepEqual(saved(w), []);
+    const text = await (await w.get(CLIP)).text();
+    assert.notEqual(text, 'ok'); // 'ok' es la copia de index.html
   }
 });
 
-test('los audios guardados suenan sin red y sobreviven a una versión nueva', async () => {
+test('se guarda solo la voz elegida; suena sin red y sobrevive a una versión nueva', async () => {
   let online = true;
-  const w = await runSw(() => { if (!online) throw new TypeError('sin red'); return new Response('RIFF', { headers: { 'content-type': 'audio/wav' } }); });
+  const w = await runSw(() => { if (!online) throw new TypeError('sin red'); return m4a(); });
   w.stores.set('ciclo-shell-v1', new Map());
   w.stores.set('rodada-copia-1', new Map());
   await w.life('install');
+  await w.life('message', { data: { type: 'radio', urls: clipUrls('el') } });
+  assert.deepEqual(saved(w), clipUrls('el'));
   await w.life('activate');
-  online = false;
   assert.ok(!w.stores.has('ciclo-shell-v1') && w.stores.has('rodada-copia-1'));
-  assert.equal(await (await w.get(CLIP)).text(), 'RIFF');
+  online = false;
+  assert.equal(await (await w.get(CLIP)).text(), 'ftyp');
   assert.equal(w.get(CLIP, { range: 'bytes=0-1' }), undefined); // por partes: directo a la red
+  online = true;
+  await w.life('message', { data: { type: 'radio', urls: clipUrls('ella') } });
+  assert.deepEqual(saved(w), clipUrls('ella'));
+});
+
+test('cambiar de voz dos veces seguidas deja solo la última, y otros mensajes no hacen nada', async () => {
+  const w = await runSw(m4a);
+  await Promise.all([
+    w.life('message', { data: { type: 'radio', urls: clipUrls('ella') } }),
+    w.life('message', { data: { type: 'radio', urls: clipUrls('el') } }),
+  ]);
+  assert.deepEqual(saved(w).sort(), clipUrls('el').sort());
+  await w.life('message', { data: null });
+  await w.life('message', { data: { type: 'radio', urls: ['https://otro.io/audio/radio/x.m4a', '/app/index.html'] } });
+  assert.equal(saved(w).length, RADIO_IDS.length);
 });
