@@ -2,8 +2,9 @@
 // Service worker: la app abre sin conexión y el mapa muestra las teselas que ya viste.
 // Los rides viven en IndexedDB (store.js); aquí sólo se guardan archivos.
 
-const SHELL_CACHE = 'ciclo-shell-v50';
+const SHELL_CACHE = 'ciclo-shell-v51';
 const TILE_CACHE = 'ciclo-tiles-v1';
+const RADIO_CACHE = 'ciclo-radio-v1'; // sigue entre versiones; si cambian los audios, subir este número
 const TILE_LIMIT = 600;               // teselas guardadas; se borran las más antiguas primero
 const TILE_HOST = 'tile.openstreetmap.org';
 const CDN_HOSTS = ['unpkg.com'];
@@ -40,6 +41,8 @@ const SHELL = [
   './src/weather.js',
   './src/voice.js',
   './src/cheer.js',
+  './src/radio.js',
+  './src/radioplayer.js',
   './src/idb.js',
   './src/merge.js',
   './src/videos.js',
@@ -66,16 +69,58 @@ const SHELL = [
   './vendor/maplibre-gl.js',
 ];
 
+// Frases de la radio de equipo (radio.js). Van aparte de SHELL: si falta una, la app se instala igual.
+const RADIO_CLIPS = [
+  './audio/radio/salida-0.wav',
+  './audio/radio/subida-0.wav',
+  './audio/radio/subida-1.wav',
+  './audio/radio/subida-2.wav',
+  './audio/radio/subida-3.wav',
+  './audio/radio/cima-0.wav',
+  './audio/radio/cima-1.wav',
+  './audio/radio/ritmo-0.wav',
+  './audio/radio/ritmo-1.wav',
+  './audio/radio/mitad-0.wav',
+  './audio/radio/faltan-0.wav',
+  './audio/radio/faltan-1.wav',
+  './audio/radio/faltan-2.wav',
+  './audio/radio/meta-0.wav',
+];
+const RADIO_WAIT_MS = 20000; // con mala señal la instalación no las espera más: se guardan al usarlas
+
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(Promise.race([saveClips(), new Promise((ok) => { setTimeout(ok, RADIO_WAIT_MS); })]).catch(() => {}));
 });
+
+async function saveClips() {
+  for (const url of RADIO_CLIPS) {
+    try { await clip(new Request(url)); } catch { /* esa frase no sonará sin red */ }
+  }
+}
+
+// Una frase: primero la copia. Un audio que falta o llega roto no se guarda ni se reemplaza por index.html.
+async function clip(req) {
+  const cache = await caches.open(RADIO_CACHE).catch(() => null);
+  const hit = await cache?.match(req.url).catch(() => null);
+  if (hit) return hit;
+  try {
+    const res = await fetch(req);
+    if (res.status === 200 && !isEmpty(res) && !/html/.test(res.headers.get('content-type') || '')) {
+      await cache?.put(req.url, res.clone()).catch(() => {});
+    }
+    return res;
+  } catch {
+    return new Response('', { status: 504, statusText: 'sin conexión' });
+  }
+}
 
 // Las cachés "rodada-copia-…" son la copia espejo de los rides: nunca se borran al actualizar.
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       // solo las versiones viejas de Rodada: nunca la copia de los rides ni datos de otras apps
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ciclo-') && k !== SHELL_CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ciclo-') && k !== SHELL_CACHE && k !== TILE_CACHE && k !== RADIO_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -148,6 +193,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.hostname === TILE_HOST) {
     e.respondWith(tileFirst(req));
+    return;
+  }
+  if (url.origin === self.location.origin && url.pathname.includes('/audio/radio/')) {
+    // un pedido por partes (206) no se puede guardar: va directo a la red
+    if (!req.headers.has('range')) e.respondWith(clip(req));
     return;
   }
   if (url.origin === self.location.origin || CDN_HOSTS.includes(url.hostname)) {

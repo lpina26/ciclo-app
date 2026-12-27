@@ -18,9 +18,10 @@ import { buildSegments, matchEffort, segmentBoard, segmentName, LiveSegments } f
 import { PLAN_GOALS, goalById, baseFrom, planStatus, weekMonday } from './plan.js';
 import { FallDetector, locationMessage, smsLink } from './safety.js';
 import { forecastUrl, parseForecast, rideAdvice, cardinal, bearing, relativeWind } from './weather.js';
-import { pickVoice, spanishVoices, voiceLabel, cheerBeats } from './voice.js';
+import { pickVoice, spanishVoices, voiceLabel } from './voice.js';
 import { mergeRides, mergeCandidates } from './merge.js';
-import { Cheer, effortMoment } from './cheer.js';
+import { Radio, RADIO_IDS } from './radio.js';
+import { RadioPlayer } from './radioplayer.js';
 import { GOALS, SPLIT_M, splitReport, recommend, splitVoice, nextTraining, clockText, spokenDuration } from './training.js';
 import { cameraAt, cumulativeM, durationForKm, nearestIndex } from './flyover.js';
 import { addPhotos, addClip, listPhotos, deletePhoto, deleteRidePhotos, movePhotos, liveRideKey, photoRideIds } from './photos.js';
@@ -202,8 +203,8 @@ els.weight.addEventListener('change', () => {
 let goal = getGoal();
 if (!GOALS[goal.type]) goal = { type: 'none' }; // una meta desconocida no puede impedir finalizar
 let voiceOn = getVoice();
-const CHEER_KEY = 'ciclo:cheer';
-let cheerOn = (() => { try { return localStorage.getItem(CHEER_KEY) !== 'off'; } catch { return true; } })();
+const RADIO_KEY = 'ciclo:cheer'; // el nombre viene de la antigua voz de ánimo: así se respeta lo que eligió el rider
+let radioOn = (() => { try { return localStorage.getItem(RADIO_KEY) !== 'off'; } catch { return true; } })();
 let liveSplits = [];   // tramos de 5 km ya completados en el ride en curso
 let announced = 0;     // cuántos tramos ya se anunciaron
 
@@ -226,7 +227,7 @@ function renderGoalForm() {
   }
   els.goalDist.value = goal.distanceKm || '';
   els.voice.setAttribute('aria-pressed', String(voiceOn));
-  $('#cheer-toggle').setAttribute('aria-pressed', String(cheerOn));
+  $('#cheer-toggle').setAttribute('aria-pressed', String(radioOn));
   els.autoPause.setAttribute('aria-pressed', String(autoPauseOn));
 }
 
@@ -283,25 +284,25 @@ function unlockVoiceOnTouch() {
   document.addEventListener('pointerdown', unlock, true);
 }
 
-let saying = []; // se conservan hasta la próxima frase: Safari puede cortar las que nadie retiene
-function speak(text, { force = false, beats = null } = {}) {
+let saying = null; // se conserva hasta la próxima frase: Safari puede cortar la que nadie retiene
+let spokeAt = -Infinity;
+function speak(text, { force = false } = {}) {
   if ((!voiceOn && !force) || !('speechSynthesis' in window)) return;
+  radioPlayer.hush(); // los avisos mandan: la radio se calla
+  spokeAt = performance.now();
   try {
     const v = currentVoice();
-    saying = (beats || [{ text, rate: 1.02, pitch: 1 }]).map((b) => {
-      const u = new SpeechSynthesisUtterance(b.text);
-      u.lang = v ? v.lang.replace('_', '-') : 'es-419';
-      if (v) u.voice = v;
-      u.rate = b.rate;
-      u.pitch = b.pitch;
-      u.volume = 1;
-      return u;
-    });
+    saying = new SpeechSynthesisUtterance(text);
+    saying.lang = v ? v.lang.replace('_', '-') : 'es-419';
+    if (v) saying.voice = v;
+    saying.rate = 1.02;
     speechSynthesis.cancel();
-    for (const u of saying) speechSynthesis.speak(u);
+    speechSynthesis.speak(saying);
   } catch { /* sin voz disponible */ }
 }
-const speakCheer = (line, opts) => speak(line, { ...opts, beats: cheerBeats(line) });
+// recién pedido, el aviso puede tardar un instante en figurar como "hablando"
+const voiceBusy = () => 'speechSynthesis' in window && (performance.now() - spokeAt < 600 || speechSynthesis.speaking || speechSynthesis.pending);
+const radioPlayer = new RadioPlayer({ ids: RADIO_IDS, speaking: voiceBusy });
 
 function renderVoicePick() {
   const sel = $('#voice-pick');
@@ -325,28 +326,47 @@ if ('speechSynthesis' in window) {
   $('#voice-test').addEventListener('click', () => speak('Kilómetro cinco. Vas a veinticinco kilómetros por hora.', { force: true }));
 }
 
-// ---------- Voz de ánimo en los momentos de esfuerzo límite ----------
-let cheer = new Cheer();
+// ---------- Radio de equipo: frases grabadas según lo que pasa en el ride ----------
+let radio = new Radio();
 $('#cheer-toggle').addEventListener('click', () => {
-  cheerOn = !cheerOn;
-  try { localStorage.setItem(CHEER_KEY, cheerOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
+  radioOn = !radioOn;
+  try { localStorage.setItem(RADIO_KEY, radioOn ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
   renderGoalForm();
-  if (cheerOn) speakCheer('¡Vamos con todo, demoledor! Voy contigo en las subidas, al coronar y cuando falte poco. ¡Dale, que tú puedes!', { force: true });
-  else toast('Voz de ánimo desactivada');
+  if (radioOn) {
+    radioPlayer.unlock();
+    sayRadio(radio.start(Date.now()));
+    toast('Radio activada. ¿No la escuchas? Sube el volumen y quita el modo silencio.', 4500);
+  } else {
+    if (recorder.state === 'recording') radioPlayer.stop();
+    else radioPlayer.rest();
+    toast('Radio desactivada');
+  }
 });
 
-function maybeCheer(points, m) {
-  if (!cheerOn || !voiceOn || recorder.state !== 'recording' || autoPaused) return;
-  if ('speechSynthesis' in window && speechSynthesis.speaking) return; // no pisar otro aviso
-  const moment = effortMoment(points, { hrMax: hrMaxFor({ hrMax }), goalPct: goalProgress(goal, m) });
-  const line = cheer.next(moment, Date.now());
-  if (line) speakCheer(line);
+function sayRadio(id) {
+  const from = radio;
+  radioPlayer.play(id, { ok: () => radioOn && !autoPaused && $('#fall').hidden }).then((played) => { if (!played) from.undo(); });
+}
+
+function radioTick(points, m) {
+  if (recorder.state !== 'recording' || autoPaused || !$('#fall').hidden) return;
+  const id = radio.next({
+    points, m, goal, pct: goalProgress(goal, m), splits: liveSplits, now: Date.now(),
+    // apagada también lleva la cuenta: al encenderla no dice lo que ya pasó
+    busy: !radioOn || radioPlayer.busy || voiceBusy() || !radioPlayer.ready(),
+    can: (c) => radioPlayer.has(c),
+  });
+  if (id) sayRadio(id);
 }
 
 function resetCoach(points = []) {
-  cheer = new Cheer();
   liveSplits = splitReport(points, { weightKg, hrMax: hrMaxFor({ hrMax }) }).filter((s) => !s.partial);
   announced = liveSplits.length;
+  radio = new Radio();
+  if (points.length) part('radio', () => {
+    const m = computeMetrics(points, { weightKg });
+    radio.resume({ points, m, goal, pct: goalProgress(goal, m), splits: liveSplits, now: Date.now() });
+  });
 }
 
 // Tarjeta del entrenador: último tramo de 5 km, avance del objetivo y recomendación.
@@ -868,7 +888,7 @@ function renderLive(points) {
   // primero los números; después lo demás, cada parte por separado
   part('trazado', () => drawLiveTrack(points));
   part('entrenador', () => renderCoach(m, points));
-  part('ánimo', () => { if (startedAt && points.length) maybeCheer(points, m); });
+  part('radio', () => { if (startedAt && points.length) radioTick(points, m); });
   part('viento', () => renderWindChip(points));
 }
 
@@ -940,6 +960,11 @@ function startRide() {
   if (getSafety().fall) askMotionPermission().then(startFallDetection);
   toast(resuming ? 'Entrenamiento reanudado' : 'Entrenamiento iniciado');
   speak(resuming ? 'Entrenamiento reanudado.' : `Entrenamiento iniciado.${goal.type !== 'none' && goal.value > 0 ? ` ${fmtGoal(goal).replace('Meta:', 'Tu meta:').replace('km/h', 'kilómetros por hora').replace(/ km\b/, ' kilómetros')}.` : ''}`);
+  // con el GPS ya pedido, y dentro del toque en Iniciar: iPhone solo deja sonar si el audio se abre aquí
+  if (radioOn) part('radio', () => {
+    radioPlayer.unlock();
+    if (!resuming) sayRadio(radio.start(Date.now()));
+  });
 }
 
 function pauseRide({ silent = false } = {}) {
@@ -953,6 +978,7 @@ function pauseRide({ silent = false } = {}) {
   commitActive();
   setAutoPaused(false);
   recorder.pause();
+  radioPlayer.stop();
   if (!silent) {
     const m = computeMetrics(recorder.points, { weightKg });
     speak(`Entrenamiento en pausa. Llevas ${fmtNum(m.distanceM / 1000)} kilómetros en ${spokenDuration(currentActiveMs())}.`);
@@ -1017,6 +1043,7 @@ async function discardRide() {
   stopFallDetection();
   liveSegs = null;
   recorder.stop();
+  radioPlayer.rest();
   clearInterval(tickTimer);
   clearDraft();
   startedAt = 0;
@@ -1065,6 +1092,7 @@ function stopRide() {
   commitActive();
   setAutoPaused(false);
   const points = recorder.stop();
+  radioPlayer.rest();
   clearInterval(tickTimer);
   updateClock();
   setControls('idle');
@@ -3319,6 +3347,7 @@ function openFallAlarm() {
   box.hidden = false;
   if (restOn) exitRest();
   render();
+  radioPlayer.stop();
   speak('¿Estás bien? Detectamos una posible caída. Toca Estoy bien para cancelar.');
   clearInterval(fallTimer);
   fallTimer = setInterval(() => {
